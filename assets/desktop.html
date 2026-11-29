@@ -1384,7 +1384,20 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
  <label>계산 메모 <textarea class="control" id="queue-project-note" maxlength="2000" style="width:100%;min-height:80px"></textarea></label>
  <div id="queue-project-error" role="status"></div>
  <div class="batch-controls"><button class="btn small ghost" id="queue-project-close" type="button">닫기</button><button class="btn small primary" id="queue-project-save" type="button">저장</button></div>
-</dialog><div class="batch-note" id="batch-queue-info">Job Queue · 아직 등록된 작업 없음</div>
+</dialog><div class="batch-controls">
+ <button id="queue-release-selected" class="btn small ghost" disabled>선택 작업 보류 해제</button>
+ <button id="queue-cancel-selected" class="btn small ghost" disabled>선택 작업 취소</button>
+ <button id="queue-remove-selected" class="btn small ghost" disabled>선택 종료 기록 삭제</button>
+ <button id="queue-retry-failed" class="btn small ghost" disabled>실패 작업 일괄 재시작</button>
+</div>
+<dialog id="queue-restart-dialog" class="batch-review-dialog" aria-labelledby="queue-restart-title">
+ <h3 id="queue-restart-title">시작 단계 지정</h3>
+ <p class="batch-note">검증된 선행 단계는 새 실행 폴더에 복사됩니다. 원래 결과 폴더는 보존됩니다.</p>
+ <label>시작 단계 <select id="queue-restart-stage" class="control"></select></label>
+ <div id="queue-restart-error" role="status"></div>
+ <div class="batch-controls"><button id="queue-restart-close" class="btn ghost" type="button">닫기</button><button id="queue-restart-confirm" class="btn primary" type="button">재시작</button></div>
+</dialog>
+<div class="batch-note" id="batch-queue-info">Job Queue · 아직 등록된 작업 없음</div>
 <div class="batch-controls" aria-label="Queue 작업 기록 정리">
 <button class="btn small ghost" id="batch-clear-failed-jobs" title="실패·중단·취소 기록만 목록에서 제거합니다.">실패·중단 기록 삭제</button>
 <button class="btn small ghost" id="batch-clear-completed-jobs" title="완료된 작업 기록만 목록에서 제거합니다.">완료 기록 삭제</button>
@@ -2091,13 +2104,58 @@ function openQueueProject(job){
  dialog.showModal();
 }
 $('queue-project-close').onclick=()=>$('queue-project-dialog').close();
+const queueSelected=new Set(),queueTerminal=['Failed','Cancelled','Interrupted','Completed'];
+function queueUpdateSelection(jobs){
+ const ids=new Set(jobs.map(j=>j.id));for(const id of queueSelected){if(!ids.has(id))queueSelected.delete(id);}
+ const selected=jobs.filter(j=>queueSelected.has(j.id));
+ $('queue-release-selected').disabled=!selected.some(j=>j.state==='Pending'&&j.held);
+ $('queue-cancel-selected').disabled=!selected.some(j=>['Pending','Running'].includes(j.state));
+ $('queue-remove-selected').disabled=!selected.some(j=>queueTerminal.includes(j.state));
+ $('queue-retry-failed').disabled=!jobs.some(j=>j.state==='Failed');
+}
+async function queueActMany(action,filter,confirmation){
+ const jobs=(batchQueueState?.jobs||[]).filter(filter);
+ if(!jobs.length||!confirm(jobs.length+'개 · '+confirmation))return;
+ const errors=[];
+ let completed=0;
+ for(const job of jobs){
+  try{await desktopAPI('queue/action',{id:job.id,action});completed++;}
+  catch(e){errors.push((job.label||job.id)+' · '+e.message);}
+ }
+ await batchPoll();
+ batchMessage(completed+'개 작업 처리'+(errors.length?'\n'+errors.join('\n'):''),!!errors.length);
+}
+$('queue-release-selected').onclick=()=>queueActMany('release',j=>queueSelected.has(j.id)&&j.state==='Pending'&&j.held,'보류를 해제할까요?');
+$('queue-cancel-selected').onclick=()=>queueActMany('cancel',j=>queueSelected.has(j.id)&&['Pending','Running'].includes(j.state),'선택 작업을 취소할까요?');
+$('queue-remove-selected').onclick=()=>queueActMany('remove',j=>queueSelected.has(j.id)&&queueTerminal.includes(j.state),'선택 기록을 삭제할까요? 기존 결과 파일은 보존됩니다.');
+$('queue-retry-failed').onclick=()=>queueActMany('retry',j=>j.state==='Failed','실패 작업을 새 폴더에서 재시작할까요?');
+function openQueueRestart(job){
+ const stages=job.request?.stages||[],done=job.job?.completedStages||[],select=$('queue-restart-stage');
+ const dialog=$('queue-restart-dialog'),button=$('queue-restart-confirm'),error=$('queue-restart-error');
+ let prefix=0;while(prefix<stages.length&&done[prefix]===stages[prefix].input)prefix++;
+ select.replaceChildren(...stages.slice(0,prefix+1).map((stage,i)=>new Option((i+1)+' · '+stage.name,stage.input)));
+ if(select.options.length)select.selectedIndex=select.options.length-1;
+ error.textContent='';button.disabled=!select.options.length;
+ button.onclick=async()=>{
+  button.disabled=true;
+  try{await desktopAPI('queue/action',{id:job.id,action:'retry',from:select.value});dialog.close();await batchPoll();}
+  catch(e){error.textContent=e.message;}
+  finally{button.disabled=false;}
+ };
+ dialog.showModal();
+}
+$('queue-restart-close').onclick=()=>$('queue-restart-dialog').close();
 function renderQueueRows(jobs,paused){
   const filter=$('queue-filter').value,query=$('queue-search').value.trim().toLowerCase();
   const selected=jobs.filter(j=>(filter==='all'||(filter==='active'&&['Pending','Running'].includes(j.state))||(filter==='completed'&&j.state==='Completed')||(filter==='failed'&&['Failed','Interrupted','Cancelled'].includes(j.state)))&&(!query||[j.label||j.request?.label||j.id,j.project?.name,j.project?.tags,j.project?.note].join(' ').toLowerCase().includes(query)));
+  queueUpdateSelection(jobs);
   const body=$('batch-queue');body.replaceChildren();
   for(const j of selected){
    const row=document.createElement('tr'),cells=Array.from({length:5},()=>document.createElement('td'));row.append(...cells);
-   cells[0].textContent=j.label||j.request?.label||j.id;
+   const select=document.createElement('input');select.type='checkbox';select.checked=queueSelected.has(j.id);
+   select.setAttribute('aria-label',(j.label||j.id)+' Queue 선택');
+   select.onchange=()=>{if(select.checked)queueSelected.add(j.id);else queueSelected.delete(j.id);queueUpdateSelection(jobs)};
+   cells[0].append(select,document.createTextNode(' '+(j.label||j.request?.label||j.id)));
    const metadata=document.createElement('small');
    metadata.textContent=[j.project?.favorite?'★':'',j.project?.name,j.project?.tags].filter(Boolean).join(' · ');
    if(metadata.textContent)cells[0].append(metadata);
@@ -2118,7 +2176,13 @@ function renderQueueRows(jobs,paused){
    const button=(text,action)=>{const b=document.createElement('button');b.className='btn small ghost';b.textContent=text;b.onclick=()=>batchAction(action,j.id);cells[4].append(b)};
    if(j.state==='Pending'){button(j.held?'보류 해제':'보류',j.held?'release':'hold');button('↑','up');button('↓','down');button('취소','cancel');}
    if(j.state==='Running')button('중단','cancel');
-   if(['Failed','Cancelled','Interrupted'].includes(j.state))button('재시작','retry');
+   if(['Failed','Cancelled','Interrupted'].includes(j.state)){
+    button('재시작','retry');
+    if(j.request?.stages?.length>1){
+     const from=document.createElement('button');from.type='button';from.className='btn small ghost';
+     from.textContent='시작 단계 지정';from.onclick=()=>openQueueRestart(j);cells[4].append(from);
+    }
+   }
    if(['Failed','Cancelled','Interrupted','Completed'].includes(j.state))button('기록 삭제','remove');
    if(j.job?.folder){const b=document.createElement('button');b.type='button';b.className='btn small folder-open queue-folder-open';b.textContent='📁 결과 폴더 열기';b.setAttribute('aria-label',(j.label||j.id)+' 결과 폴더 열기');b.title=j.job.folder;b.onclick=()=>openBatchResultFolder(j.id);cells[0].append(b);
     const copy=document.createElement('button');copy.type='button';copy.className='btn small ghost queue-folder-copy';copy.textContent='경로 복사';copy.setAttribute('aria-label',(j.label||j.id)+' 결과 폴더 경로 복사');copy.onclick=()=>copyText(j.job.folder);cells[0].append(copy);

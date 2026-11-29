@@ -169,7 +169,7 @@ const fs=require('fs'),assert=require('assert');
  assert(await page.locator('#batch-manual-options').isVisible());
  assert(!(await page.evaluate(()=>batchPayload())).auto);
   // Live queue filtering and explicit append selection are independent of source registration.
- queueFixture=[{id:'running1',label:'T1 running',state:'Running',cpu:2,ramMB:4000,autoResources:true,autoEligible:true,eta:{elapsedSeconds:125,stageEta:'약 2분 ~ 약 3분',workflowEta:'약 4분 ~ 약 7분',estimateBasis:'유사 계산 기록 3개',optimizationCycle:5}},{id:'pending1',label:'T2 waiting',state:'Pending',waitReason:'가용 물리 RAM 대기'},{id:'done1',label:'SP done',state:'Completed',job:{folder:'/tmp/jobs/SP done'}},{id:'done2',label:'Opt done',state:'Completed',job:{folder:'/tmp/jobs/Opt done'}},{id:'failed1',label:'Opt failed',state:'Failed'}];
+ queueFixture=[{id:'running1',label:'T1 running',state:'Running',cpu:2,ramMB:4000,autoResources:true,autoEligible:true,eta:{elapsedSeconds:125,stageEta:'약 2분 ~ 약 3분',workflowEta:'약 4분 ~ 약 7분',estimateBasis:'유사 계산 기록 3개',optimizationCycle:5}},{id:'pending1',label:'T2 waiting',state:'Pending',waitReason:'가용 물리 RAM 대기'},{id:'done1',label:'SP done',state:'Completed',job:{folder:'/tmp/jobs/SP done'}},{id:'done2',label:'Opt done',state:'Completed',job:{folder:'/tmp/jobs/Opt done'}},{id:'failed1',label:'Opt failed',state:'Failed',request:{stages:[{input:'first.inp',name:'Opt'},{input:'second.inp',name:'SP'}]},job:{completedStages:['first.inp']}}];
  await page.evaluate(()=>batchPoll());
  await page.waitForFunction(()=>document.querySelector('#batch-queue').textContent.includes('가용 물리 RAM 대기'));
  assert(await page.locator('#batch-eta-overview').isVisible());assert.equal(await page.locator('#batch-eta-total').innerText(),'약 2분 ~ 약 5분');
@@ -178,6 +178,16 @@ const fs=require('fs'),assert=require('assert');
  assert((await page.locator('#batch-queue tr').first().innerText()).includes('현재 단계: 약 2분 ~ 약 3분'));
  await page.locator('#queue-search').fill('T2');assert.equal(await page.locator('#batch-queue tr').count(),1);
  await page.locator('#queue-search').fill('');await page.locator('#queue-filter').selectOption('failed');assert((await page.locator('#batch-queue').innerText()).includes('Opt failed'));
+ await page.getByRole('button',{name:'시작 단계 지정',exact:true}).click();
+ assert.equal(await page.locator('#queue-restart-stage').inputValue(),'second.inp');
+ await page.locator('#queue-restart-stage').selectOption('first.inp');
+ await page.locator('#queue-restart-confirm').click();
+ await page.locator('#queue-restart-dialog').waitFor({state:'hidden'});
+ assert.deepEqual(revealRequests.pop().body,{id:'failed1',action:'retry',from:'first.inp'});
+ page.once('dialog',d=>d.accept());
+ await page.locator('#queue-retry-failed').click();
+ await page.waitForFunction(()=>$('batch-status').textContent.includes('1개 작업 처리'));
+ assert.deepEqual(revealRequests.pop().body,{id:'failed1',action:'retry'});
  await page.locator('#batch-append').check();assert.equal(await page.evaluate(()=>batchPayload().append),true);
  assert((await page.locator('#batch-start').innerText()).includes('Queue에 추가'));
  // Folder buttons are visible on completion and use the exact backend job identity.

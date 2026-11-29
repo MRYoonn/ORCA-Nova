@@ -253,10 +253,13 @@ func (q *JobQueue) dispatchLocked() {
 				e.Request,e.CPU,e.RAMMB=req,c,r
 			}
 			if !sys.Supported || e.RAMMB > sys.BudgetMB {
-				e.WaitReason="가용 물리 RAM 대기";q.scheduleAutoRetryLocked();continue
+				if sys.Supported {
+					e.WaitReason=fmt.Sprintf("가용 물리 RAM 대기 · 필요 %d MB / 가용 예산 %d MB", e.RAMMB,sys.BudgetMB)
+				} else {e.WaitReason="가용 물리 RAM 확인 대기"}
+				q.scheduleAutoRetryLocked();continue
 			}
 		}
-		if cpu+e.CPU>q.Limits.CPU || ram+e.RAMMB>q.Limits.RAMMB {e.WaitReason="CPU/RAM 예약 반환 대기";continue}
+		if cpu+e.CPU>q.Limits.CPU || ram+e.RAMMB>q.Limits.RAMMB {e.WaitReason=fmt.Sprintf("CPU/RAM 예약 반환 대기 · 필요 %d CPU / %d MB, 잔여 %d CPU / %d MB",e.CPU,e.RAMMB,q.Limits.CPU-cpu,q.Limits.RAMMB-ram);continue}
 		q.app.mu.Lock()
 		cfg := q.app.cfg
 		legacy := q.app.job != nil && q.app.job.State == "running"
@@ -363,7 +366,14 @@ func (q *JobQueue) pauseForQuit() error {
 	return nil
 }
 
-func (q *JobQueue) action(id, action string) (actionErr error) {
+func (q *JobQueue) action(id, action string) error {
+	return q.actionFrom(id, action, "")
+}
+
+func (q *JobQueue) actionFrom(id, action, from string) (actionErr error) {
+	if from != "" && action != "retry" {
+		return fmt.Errorf("시작 단계는 재시작 요청에서만 지정할 수 있습니다")
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if action == "pause" {
@@ -464,9 +474,26 @@ func (q *JobQueue) action(id, action string) (actionErr error) {
 			if e.worker != nil || (e.State != "Failed" && e.State != "Interrupted" && e.State != "Cancelled") {
 				return fmt.Errorf("실패·중단·취소 작업만 재시작할 수 있습니다")
 			}
+			var completedPrefix []string
+			if e.Job != nil {
+				completedPrefix = e.Job.CompletedStages
+			}
+			if from != "" {
+				index := -1
+				for i, stage := range e.Request.Stages {
+					if stage.Input == from {index=i;break}
+				}
+				if index < 0 || index > len(completedPrefix) {
+					return fmt.Errorf("검증된 선행 단계가 없거나 시작 단계가 잘못됐습니다")
+				}
+				for i:=0;i<index;i++ {
+					if completedPrefix[i]!=e.Request.Stages[i].Input {return fmt.Errorf("선행 단계의 완료 순서가 일치하지 않습니다")}
+				}
+				completedPrefix=completedPrefix[:index]
+			}
 			// A completed stage can only be resumed with its original resources.
             // Reject impossible retries instead of leaving them pending forever.
-            if (!e.AutoEligible || (e.Job!=nil&&e.Job.Folder!=""))&&(e.CPU>q.Limits.CPU||e.RAMMB>q.Limits.RAMMB){
+            if (e.ReviewedInput || !e.AutoEligible || (e.Job!=nil&&e.Job.Folder!=""))&&(e.CPU>q.Limits.CPU||e.RAMMB>q.Limits.RAMMB){
                 return fmt.Errorf("기존 Job의 CPU/RAM 예약이 현재 Queue 예산보다 큽니다. 새 Batch로 등록하세요")
             }
             for _,other:=range q.Jobs{
@@ -514,7 +541,7 @@ func (q *JobQueue) action(id, action string) (actionErr error) {
 				for _, f := range e.Request.Files {
 					inputs[strings.ToLower(f.Name)] = true
 				}
-				for _, name := range old.CompletedStages {
+				for _, name := range completedPrefix {
 					completed[strings.ToLower(name)] = true
 				}
 				for _, f := range entries {
@@ -557,25 +584,7 @@ func (q *JobQueue) action(id, action string) (actionErr error) {
 						return closeErr
 					}
 				}
-				e.Job.CompletedStages = append([]string(nil), old.CompletedStages...)
-				for _, st := range e.Request.Stages {
-					done := false
-					for _, v := range old.CompletedStages {
-						if v == st.Input {
-							done = true
-						}
-					}
-					if !done {
-						stem := strings.TrimSuffix(st.Input, filepath.Ext(st.Input))
-						exts := []string{".out"}
-						if generated:=stageGeometry(st);generated!="" {exts=append(exts,strings.TrimPrefix(generated,stem))}
-						for _, ext := range exts {
-							if err := os.Remove(filepath.Join(e.Job.Folder, stem+ext)); err != nil && !os.IsNotExist(err) {
-								return err
-							}
-						}
-					}
-				}
+				e.Job.CompletedStages = append([]string(nil), completedPrefix...)
 			}
 			// Failed before creating a working folder: no artifacts to reuse.
 			if e.Job!=nil&&e.Job.Folder=="" {e.Job=nil}
@@ -634,12 +643,13 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 		var x struct {
 			ID     string `json:"id"`
 			Action string `json:"action"`
+			From string `json:"from,omitempty"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&x) != nil {
 			fail(w, 400, "잘못된 요청")
 			return
 		}
-		if err := q.action(x.ID, x.Action); err != nil {
+		if err := q.actionFrom(x.ID, x.Action, x.From); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}
