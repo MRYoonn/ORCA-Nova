@@ -61,6 +61,14 @@ const fs=require('fs'),assert=require('assert');
   };
  });
  assert(Math.abs(comparisonChecks.delta-0.1)<1e-10);
+ const selections=await page.evaluate(()=>{
+  const first=batchRelativeRows[0];batchRelativeSelected.add(first.key);
+  const csv=relativeExport('csv'),md=relativeExport('md');
+  batchRelativeSelected.clear();
+  return {csv,md};
+ });
+ assert(selections.csv.includes('Test molecule / S0 Opt')&&!selections.csv.includes('Unrun stage'));
+ assert(selections.md.includes('| ---')&&selections.md.includes('Test molecule'));
  assert.equal(comparisonChecks.missing,'값 또는 수렴 근거 없음');
  assert.equal(comparisonChecks.state,'조성 또는 전자 상태 확인 필요');
  assert.equal(comparisonChecks.temperature,'온도 불일치 또는 누락');

@@ -1423,7 +1423,13 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
   <label>에너지 단위 <select class="control" id="batch-relative-unit"><option>kcal/mol</option><option>kJ/mol</option><option>Eh</option><option>eV</option></select></label>
   <button class="btn small ghost" id="batch-relative-sort" type="button">값으로 정렬</button>
  </div>
- <div class="batch-table-wrap"><table class="batch-table"><thead><tr><th>선택 / 기준</th><th>계산 / 원본 OUT</th><th>조성 · 상태</th><th>절대 에너지</th><th>기준 대비</th><th>반응 계수</th></tr></thead><tbody id="batch-relative-body"></tbody></table></div>
+ <details><summary>비교 항목 및 내보내기</summary><div class="batch-controls" id="batch-relative-fields"></div>
+  <div class="batch-controls"><button class="btn small ghost" id="batch-relative-csv">선택 CSV</button>
+  <button class="btn small ghost" id="batch-relative-txt">선택 TXT</button>
+  <button class="btn small ghost" id="batch-relative-md">선택 Markdown</button>
+  <button class="btn small ghost" id="batch-relative-copy">표 복사</button></div>
+ </details>
+ <div class="batch-table-wrap"><table class="batch-table"><thead><tr id="batch-relative-head"></tr></thead><tbody id="batch-relative-body"></tbody></table></div>
  <div class="batch-controls"><button class="btn small ghost" id="batch-reaction-run" type="button">반응 에너지 계산</button><span class="batch-note">선택한 결과에 반응물은 음수, 생성물은 양수 계수를 입력하세요.</span></div>
  <pre id="batch-reaction-result" class="batch-status" role="status"></pre>
  <details><summary>Energy Transfer · Vertical T₁</summary>
@@ -2370,15 +2376,77 @@ $('pcet-calculate').onclick=()=>{
  }catch(e){output.textContent=e.message;}
 };
 for(const id of ['pcet-pka','pcet-base','pcet-e','pcet-c','pcet-temp','pcet-solvent','pcet-reference','pcet-source'])$(id).oninput=()=>{$('pcet-result').textContent='';};
+const relativeNumber=(value,unit='')=>Number.isFinite(value)?value.toFixed(6)+(unit?' '+unit:''):'Unavailable';
+function relativePopulation(a,scheme,index,field){
+ const atom=(a.Populations?.[scheme]||[]).find(p=>p.Index===index);
+ return atom&&Number.isFinite(atom[field])?atom.Element+index+' · '+relativeNumber(atom[field],'e⁻'):'Unavailable';
+}
+const relativeFields=[
+ ['Method / Basis / Solvation',a=>a.Method||'Unavailable'],
+ ['Electronic (Eh)',a=>relativeNumber(a.Electronic)],
+ ['Gibbs (Eh)',a=>relativeNumber(a.Gibbs)],
+ ['Enthalpy (Eh)',a=>relativeNumber(a.Enthalpy)],
+ ['ZPE (Eh)',a=>relativeNumber(a.ZPE)],
+ ['HOMO / LUMO / Gap (eV)',a=>{
+  const f=a.Frontier;
+  return f?.FoundH&&f?.FoundL?[f.HOMO,f.LUMO,f.LUMO-f.HOMO].map(value=>relativeNumber(value)).join(' / '):'Unavailable';
+ }],
+ ['Vertical S₁',a=>batchVertical(a,'singlet')],
+ ['Vertical T₁',a=>batchVertical(a,'triplet')],
+ ['Imaginary · cm⁻¹',a=>a.ImaginaryCount==null?'Unavailable':a.ImaginaryCount+' · '+(a.Frequencies||[]).filter(v=>v< -0.1).join(', ')],
+ ['⟨S²⟩',a=>relativeNumber(a.S2)],
+ ['Mulliken spin · index A',a=>relativePopulation(a,'Mulliken',Number($('batch-atom-a').value),'Spin')],
+ ['Löwdin spin · index A',a=>relativePopulation(a,'Loewdin',Number($('batch-atom-a').value),'Spin')],
+ ['Mulliken charge · index A',a=>relativePopulation(a,'Mulliken',Number($('batch-atom-a').value),'Charge')],
+ ['종료 / SCF / Opt',a=>[a.Normal,a.SCFConverged,a.Optimized].map(flag=>flag===true?'확인':flag===false?'미확인':'누락').join(' / ')],
+ ['Job 경과 시간',(_,r)=>Number.isFinite(r.elapsedSeconds)?etaClock(r.elapsedSeconds):'Unavailable']
+];
+const relativeColumns=new Set();
+for(const [index,[name]] of relativeFields.entries()){
+ const label=document.createElement('label'),toggle=document.createElement('input');toggle.type='checkbox';
+ toggle.onchange=()=>{if(toggle.checked)relativeColumns.add(index);else relativeColumns.delete(index);renderBatchRelative();};
+ label.append(toggle,document.createTextNode(' '+name));$('batch-relative-fields').append(label);
+}
+function relativeSelectedValues(row,ref,metric,unit){
+ const a=row.analysis,factor=researchEnergyUnits[unit];
+ const delta=batchRelativeSelected.has(row.key)&&ref?relativeEnergy(a,ref.analysis,metric):'—';
+ return [row.label+' · '+(row.outputPath||a.Filename||'OUT 없음'),a.MolecularFormula&&a.Multiplicity?a.MolecularFormula+' · '+a.Charge+' / '+a.Multiplicity:'Unavailable',
+  comparableEnergy(a,metric)?relativeNumber(a[metric]*factor,unit):'Unavailable',
+  typeof delta==='number'?relativeNumber(delta*factor,unit):delta,
+  ...relativeFields.flatMap(([,read],i)=>relativeColumns.has(i)?[read(a,row)]:[])];
+}
+function relativeHeaders(metric,unit){
+ return ['계산 / 원본 OUT','조성 · 상태',metric+' ('+unit+')','기준 대비 ('+unit+')',...relativeFields.flatMap(([name],i)=>relativeColumns.has(i)?[name]:[])];
+}
+function relativeExport(format){
+ const metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value;
+ const rows=batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key));
+ if(!rows.length)throw Error('내보낼 결과를 선택하세요.');
+ const ref=rows.find(r=>r.key===batchRelativeRef),headers=relativeHeaders(metric,unit);
+ const cells=[headers,...rows.map(row=>relativeSelectedValues(row,ref,metric,unit))];
+ if(format==='md'){
+  const line=row=>'| '+row.map(v=>String(v).replace(/[\r\n]+/g,' ').replaceAll('|','\\|')).join(' | ')+' |';
+  return [line(headers),line(headers.map(()=> '---')),...cells.slice(1).map(line)].join('\n');
+ }
+ if(format==='txt')return cells.map(row=>row.map(v=>String(v).replace(/[\r\n\t]+/g,' ')).join('\t')).join('\n');
+ const csv=v=>{let text=String(v);if(/^[\s]*[=+@-]/.test(text)&&!Number.isFinite(Number(text)))text="'"+text;return '"'+text.replaceAll('"','""')+'"';};
+ return '\uFEFF'+cells.map(row=>row.map(csv).join(',')).join('\r\n');
+}
+for(const ext of ['csv','txt','md'])$('batch-relative-'+ext).onclick=()=>{try{download('orca_selected_results.'+ext,relativeExport(ext),ext==='csv'?'text/csv;charset=utf-8':undefined);}catch(e){toast(e.message);}};
+$('batch-relative-copy').onclick=()=>{try{copyText(relativeExport('md'));}catch(e){toast(e.message);}};
 function renderBatchRelative(){
  populateTransferSelectors();
  $('batch-reaction-result').textContent='';
- const metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value,factor=researchEnergyUnits[unit];
+ const metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value;
  const query=$('batch-relative-search').value.trim().toLowerCase();
  const ref=batchRelativeRows.find(r=>r.key===batchRelativeRef&&batchRelativeSelected.has(r.key));
  const rows=batchRelativeRows.filter(row=>row.label.toLowerCase().includes(query));
  if(batchRelativeSorted)rows.sort((a,b)=>(a.analysis[metric]??Infinity)-(b.analysis[metric]??Infinity));
  const body=$('batch-relative-body');body.replaceChildren();
+ const head=$('batch-relative-head');head.replaceChildren();
+ for(const label of ['선택 / 기준',...relativeHeaders(metric,unit),'반응 계수']){
+  const th=document.createElement('th');th.textContent=label;head.append(th);
+ }
  for(const row of rows){
   const a=row.analysis,tr=document.createElement('tr'),controls=document.createElement('td');
   const select=document.createElement('input');select.type='checkbox';select.checked=batchRelativeSelected.has(row.key);
@@ -2388,10 +2456,7 @@ function renderBatchRelative(){
   select.onchange=()=>{if(select.checked)batchRelativeSelected.add(row.key);else batchRelativeSelected.delete(row.key);renderBatchRelative();};
   pick.onchange=()=>{batchRelativeRef=row.key;renderBatchRelative();};
   controls.append(select,pick);tr.append(controls);
-  const delta=select.checked&&ref?relativeEnergy(a,ref.analysis,metric):'—';
-  const values=[row.label+' · '+(a.Filename||'OUT 없음'),a.MolecularFormula&&a.Multiplicity?a.MolecularFormula+' · '+a.Charge+' / '+a.Multiplicity:'Unavailable',
-   comparableEnergy(a,metric)?(a[metric]*factor).toFixed(6)+' '+unit:'Unavailable',
-   typeof delta==='number'?(delta*factor).toFixed(6)+' '+unit:delta];
+  const values=relativeSelectedValues(row,ref,metric,unit);
   for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}
   const coefficientCell=document.createElement('td'),coefficient=document.createElement('input');
   coefficient.type='number';coefficient.step='1';coefficient.min='-100';coefficient.max='100';coefficient.style.width='65px';
@@ -2429,7 +2494,9 @@ async function batchCompare(){
    catch(e){results={Stages:(j.request?.stages||[{name:'Workflow'}]).map(stage=>({Stage:stage,Analysis:{Status:j.state==='Failed'?'Failed':['Pending'].includes(j.state)?'Not calculated':'Unavailable'}}))};}
    for(const entry of results.Stages||[]){
     const a=entry.Analysis||{},stage=entry.Stage||{},missing=batchAbsent(a);
-    relative.push({key:JSON.stringify([j.id,stage.input||relative.length]),label:(j.label||j.id)+' / '+(stage.name||stage.input||'Workflow'),analysis:a});
+    relative.push({key:JSON.stringify([j.id,stage.input||relative.length]),label:(j.label||j.id)+' / '+(stage.name||stage.input||'Workflow'),analysis:a,
+     outputPath:j.job?.folder&&a.Filename?(j.job.folder.replace(/[\/\\]$/,'')+(j.job.folder.includes('\\')?'\\':'/')+a.Filename):'',
+     elapsedSeconds:Number.isFinite(j.eta?.elapsedSeconds)?j.eta.elapsedSeconds:undefined});
     rows.push([j.label||j.request?.label||j.id,stage.name||stage.input||'Unavailable',a.Status||'Unavailable',a.Method||missing,a.Geometry||stage.source||missing,batchNumeric(a.Electronic,a),batchVertical(a,'singlet'),batchVertical(a,'triplet'),batchAtomSpin(a,indexes[0]),batchAtomSpin(a,indexes[1])]);
    }
   }
