@@ -71,12 +71,15 @@ const fs=require('fs'),assert=require('assert');
  assert(profile.graph.includes('12.55')&&profile.note.includes('TS 미검증')&&profile.blocked);
  const selections=await page.evaluate(()=>{
   const first=batchRelativeRows[0];batchRelativeSelected.add(first.key);
-  const csv=relativeExport('csv'),md=relativeExport('md');
+  const csv=relativeExport('csv'),md=relativeExport('md'),xlsx=relativeExportRows(true);
   batchRelativeSelected.clear();
-  return {csv,md};
+  return {csv,md,xlsx};
  });
  assert(selections.csv.includes('Test molecule / S0 Opt')&&!selections.csv.includes('Unrun stage'));
  assert(selections.md.includes('| ---')&&selections.md.includes('Test molecule'));
+ assert.equal(selections.xlsx.length,2);
+ assert(selections.xlsx[1][0].includes('Test molecule'));
+ assert.equal(selections.xlsx[1][2],null);
  assert.equal(comparisonChecks.missing,'값 또는 수렴 근거 없음');
  assert.equal(comparisonChecks.state,'조성 또는 전자 상태 확인 필요');
  assert.equal(comparisonChecks.temperature,'온도 불일치 또는 누락');

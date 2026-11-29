@@ -1425,6 +1425,7 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
  </div>
  <details><summary>비교 항목 및 내보내기</summary><div class="batch-controls" id="batch-relative-fields"></div>
   <div class="batch-controls"><button class="btn small ghost" id="batch-relative-csv">선택 CSV</button>
+  <button class="btn small ghost" id="batch-relative-xlsx">선택 Excel</button>
   <button class="btn small ghost" id="batch-relative-txt">선택 TXT</button>
   <button class="btn small ghost" id="batch-relative-md">선택 Markdown</button>
   <button class="btn small ghost" id="batch-relative-copy">표 복사</button></div>
@@ -2449,12 +2450,23 @@ function relativeSelectedValues(row,ref,metric,unit){
 function relativeHeaders(metric,unit){
  return ['계산 / 원본 OUT','조성 · 상태',metric+' ('+unit+')','기준 대비 ('+unit+')',...relativeFields.flatMap(([name],i)=>relativeColumns.has(i)?[name]:[])];
 }
-function relativeExport(format){
+function relativeExportRows(numeric=false){
  const metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value;
  const rows=batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key));
  if(!rows.length)throw Error('내보낼 결과를 선택하세요.');
  const ref=rows.find(r=>r.key===batchRelativeRef),headers=relativeHeaders(metric,unit);
- const cells=[headers,...rows.map(row=>relativeSelectedValues(row,ref,metric,unit))];
+ return [headers,...rows.map(row=>{
+  const values=relativeSelectedValues(row,ref,metric,unit);
+  if(numeric){
+   const a=row.analysis,factor=researchEnergyUnits[unit],delta=ref?relativeEnergy(a,ref.analysis,metric):null;
+   values[2]=comparableEnergy(a,metric)?a[metric]*factor:null;
+   values[3]=typeof delta==='number'?delta*factor:delta==='—'?null:delta;
+  }
+  return values;
+ })];
+}
+function relativeExport(format){
+ const cells=relativeExportRows(),headers=cells[0];
  if(format==='md'){
   const line=row=>'| '+row.map(v=>String(v).replace(/[\r\n]+/g,' ').replaceAll('|','\\|')).join(' | ')+' |';
   return [line(headers),line(headers.map(()=> '---')),...cells.slice(1).map(line)].join('\n');
@@ -2464,6 +2476,17 @@ function relativeExport(format){
  return '\uFEFF'+cells.map(row=>row.map(csv).join(',')).join('\r\n');
 }
 for(const ext of ['csv','txt','md'])$('batch-relative-'+ext).onclick=()=>{try{download('orca_selected_results.'+ext,relativeExport(ext),ext==='csv'?'text/csv;charset=utf-8':undefined);}catch(e){toast(e.message);}};
+$('batch-relative-xlsx').onclick=async()=>{
+ try{
+  const rows=relativeExportRows(true);
+  if(!desktopSession)throw Error('Excel 내보내기는 ORCA Nova 데스크톱에서 사용할 수 있습니다.');
+  const response=await fetch('/api/results/xlsx?session='+encodeURIComponent(desktopSession),{
+   method:'POST',headers:{'Content-Type':'application/json','X-ORCA-Session':desktopSession},body:JSON.stringify(rows)
+  });
+  if(!response.ok)throw Error((await response.json()).error||'Excel 파일을 만들 수 없습니다.');
+  const file=await response.blob();download('orca_selected_results.xlsx',file,file.type);
+ }catch(e){toast(e.message);}
+};
 $('batch-relative-copy').onclick=()=>{try{copyText(relativeExport('md'));}catch(e){toast(e.message);}};
 function renderBatchRelative(){
  populateTransferSelectors();

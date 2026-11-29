@@ -198,6 +198,8 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/results/xlsx":
+		resultXLSXRoute(w, r)
 	case "/":
 		if r.Method != http.MethodGet {
 			fail(w, 405, "Method not allowed")
