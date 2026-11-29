@@ -939,7 +939,7 @@ function desktopXYZStatus(){
  }
 }
 async function desktopAPI(path, data){
- const url='/api/'+path+'?session='+encodeURIComponent(desktopSession);
+ const url='/api/'+path+(path.includes('?')?'&':'?')+'session='+encodeURIComponent(desktopSession);
  let options={method:data===undefined?'GET':'POST',headers:{'X-ORCA-Session':desktopSession}};
  if(data!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(data)}
  const res=await fetch(url,options);let payload=await res.json();if(!res.ok)throw new Error(payload.error||'요청 실패');return payload;
@@ -1283,6 +1283,10 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 </style>
 <section class="batch-panel" id="batch-panel" aria-label="Batch Calculation">
 <h2>Batch / Queue</h2>
+<details><summary>Windows ORCA 설치 검증</summary>
+ <p class="batch-note">저장한 ORCA 경로로 공개 물 분자와 산소 분자의 점검 초안을 생성합니다. 초안을 실행 대상으로 선택한 뒤 최종 INP를 승인하세요. 결과 폴더의 ORCA_ACCEPTANCE.json에 OUT에서 읽은 엔진 버전과 점검 결과를 저장합니다.</p>
+ <div class="batch-controls"><label><input type="checkbox" id="acceptance-parallel"> PAL2 병렬 점검 포함 (MPI 필요)</label><button class="btn small ghost" type="button" id="acceptance-drafts">검증 초안 만들기</button></div>
+</details>
 <div class="batch-drop" id="batch-drop">
  <label class="btn small ghost" for="batch-files">＋ XYZ / INP 불러오기</label>
  <input id="batch-files" type="file" multiple accept=".xyz,.inp" hidden>
@@ -1595,6 +1599,25 @@ const batchXYZHeader=/^([\t ]*\*[\t ]+xyzfile[\t ]+)([+-]?\d+)([\t ]+)(\d+)([\t 
 function batchInput(m,name){return m?.request?.files.find(f=>f.name===name)}
 function batchReference(m,name){return m?.reference?.find(f=>f.name===name)?.content}
 function batchRememberGenerated(m){m.reference=m.request.files.filter(f=>/\.inp$/i.test(f.name)).map(f=>({...f}));m.stageName=m.request.stages[0]?.input}
+$('acceptance-drafts').onclick=async()=>{
+ if(batchRequestBusy||batchImporting)return;
+ batchImporting=true;$('acceptance-drafts').disabled=true;
+ try{
+  await desktopConfig();
+  const response=await desktopAPI('acceptance/plan'+($('acceptance-parallel').checked?'?parallel=1':''));
+  let added=0;
+  for(const request of response.jobs){
+   const source=request.files.find(f=>f.name===request.stages[0].source);
+   if(batchMolecules.some(m=>m.request.acceptance===request.acceptance))continue;
+   const parts=request.files.find(f=>f.name===request.stages[0].input).content.match(batchXYZHeader);
+   const m={request,name:source.name,xyz:source.content,original:request.label,preset:'Windows 설치 검증',presetId:null,charge:Number(parts[2]),mult:Number(parts[4]),included:false,custom:true,autoEdited:false};
+   batchRememberGenerated(m);batchMolecules.push(m);batchEditing=m;added++;
+  }
+  if(added){batchRenderMolecules();batchSaveDraft();}
+  batchMessage(response.engine.path+' · 검증 초안 '+added+'개 생성. 실행할 항목을 선택하고 INP를 검토하세요.');
+ }catch(e){batchMessage(e.message,true);}
+ finally{batchImporting=false;$('acceptance-drafts').disabled=false;batchUpdateSelection();}
+};
 function batchMarkModified(m){
  m.custom=true;
  $('batch-modified').hidden=false;

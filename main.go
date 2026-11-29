@@ -53,6 +53,7 @@ type Stage struct {
 	EndSource string `json:"endSource,omitempty"`
 }
 type RunRequest struct {
+	Acceptance string `json:"acceptance,omitempty"`
 	Label  string    `json:"label"`
 	Files  []JobFile `json:"files"`
 	Stages []Stage   `json:"stages"`
@@ -206,6 +207,8 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/acceptance/plan":
+		a.acceptanceRoute(w,r)
 	case "/api/results/xlsx":
 		resultXLSXRoute(w, r)
 	case "/":
@@ -665,6 +668,7 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			tripErr = writeTripletSummary(j.Folder, req)
 		}
 		path, reportErr := writeAnalysisReports(j.Folder, req, verifiedStages)
+		acceptanceErr := writeAcceptanceReport(req, j, a.reviewedEngine, succeeded)
 		a.updateJob(j, func(j *Job) {
 			if a.job == j {
 				a.cancel = nil
@@ -674,6 +678,7 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 				j.Message = "모든 계산 단계가 정상 종료됐어요. 상태·Frequency·Spin을 별도로 검토하세요."
 				j.Finished = time.Now().Format(time.RFC3339)
 			}
+			if acceptanceErr != nil { j.Message += " (ORCA 검증 보고서: "+acceptanceErr.Error()+")" }
 			if tripErr != nil {
 				j.Message += " (Triplet 비교 보고서: " + tripErr.Error() + ")"
 			}
