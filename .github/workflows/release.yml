@@ -92,7 +92,7 @@ jobs:
         shell: pwsh
         run: |
           $version=$env:RELEASE_TAG.TrimStart('v')
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tests/Windows-Portable-LiveAcceptance.ps1' -PortableZip 'ORCA_Nova_Portable_Windows.zip' -ChecksumFile 'SHA256SUMS.txt' -ExpectedVersion $version -ReportPath 'WINDOWS_RELEASE_SMOKE.json'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tests/Windows-Portable-LiveAcceptance.ps1' -PortableZip 'ORCA_Nova_Portable_Windows.zip' -ChecksumFile 'SHA256SUMS.txt' -ExpectedVersion $version -ReportPath 'WINDOWS_RELEASE_SMOKE.json' -CheckWebView
           if ($LASTEXITCODE -ne 0) {
             Get-Content -LiteralPath 'WINDOWS_RELEASE_SMOKE.json' -ErrorAction SilentlyContinue | Write-Output
             throw 'Versioned release EXE/API smoke test failed'

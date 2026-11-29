@@ -80,7 +80,7 @@ jobs:
       - name: Smoke-test packaged Windows EXE and authenticated API (no ORCA binary)
         shell: pwsh
         run: |
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tests/Windows-Portable-LiveAcceptance.ps1' -PortableZip 'ORCA_Nova_Portable_Windows.zip' -ChecksumFile 'SHA256SUMS.txt' -ExpectedVersion '1.5.0' -ReportPath 'WINDOWS_CI_SMOKE.json'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tests/Windows-Portable-LiveAcceptance.ps1' -PortableZip 'ORCA_Nova_Portable_Windows.zip' -ChecksumFile 'SHA256SUMS.txt' -ExpectedVersion '1.5.0' -ReportPath 'WINDOWS_CI_SMOKE.json' -CheckWebView
           if ($LASTEXITCODE -ne 0) {
             Get-Content -LiteralPath 'WINDOWS_CI_SMOKE.json' -ErrorAction SilentlyContinue | Write-Output
             throw 'Packaged Windows EXE or authenticated API acceptance failed'
