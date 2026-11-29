@@ -64,6 +64,15 @@ const fs=require('fs'),assert=require('assert');
  assert.equal(comparisonChecks.state,'조성 또는 전자 상태 확인 필요');
  assert.equal(comparisonChecks.temperature,'온도 불일치 또는 누락');
  assert.equal(comparisonChecks.method,'계산 설정 불일치');
+ const reactionCheck=await page.evaluate(()=>{
+  const a={Status:'Completed',Normal:true,SCFConverged:true,MolecularFormula:'H2O',Charge:0,Multiplicity:1,Settings:'same',Gibbs:-74,Temperature:298.15};
+  const b={...a,MolecularFormula:'H4O2',Gibbs:-148.02};
+  const terms=[{analysis:a,coefficient:-2},{analysis:b,coefficient:1}];
+  let message='';try{reactionDifference([{...terms[0],coefficient:-1},terms[1]],'Gibbs')}catch(e){message=e.message}
+  return {delta:reactionDifference(terms,'Gibbs'),message};
+ });
+ assert(Math.abs(reactionCheck.delta+0.02)<1e-10);
+ assert(reactionCheck.message.includes('보존되지 않습니다'));
  await page.locator('#batch-atom-a').fill('999');await page.locator('#batch-compare-refresh').click();await page.waitForFunction(()=>batchComparisonRows[0][8]==='Unavailable');
  await page.evaluate(()=>batchPoll());assert((await page.locator('#batch-queue-info').innerText()).includes('약 2분 ~ 약 5분'));
  assert((await page.locator('#batch-queue-info').innerText()).includes('예약 0/4 CPU, 0/8192 MB RAM'));

@@ -1398,7 +1398,9 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
   <label>에너지 단위 <select class="control" id="batch-relative-unit"><option>kcal/mol</option><option>kJ/mol</option><option>Eh</option><option>eV</option></select></label>
   <button class="btn small ghost" id="batch-relative-sort" type="button">값으로 정렬</button>
  </div>
- <div class="batch-table-wrap"><table class="batch-table"><thead><tr><th>선택 / 기준</th><th>계산 / 원본 OUT</th><th>조성 · 상태</th><th>절대 에너지</th><th>기준 대비</th></tr></thead><tbody id="batch-relative-body"></tbody></table></div>
+ <div class="batch-table-wrap"><table class="batch-table"><thead><tr><th>선택 / 기준</th><th>계산 / 원본 OUT</th><th>조성 · 상태</th><th>절대 에너지</th><th>기준 대비</th><th>반응 계수</th></tr></thead><tbody id="batch-relative-body"></tbody></table></div>
+ <div class="batch-controls"><button class="btn small ghost" id="batch-reaction-run" type="button">반응 에너지 계산</button><span class="batch-note">선택한 결과에 반응물은 음수, 생성물은 양수 계수를 입력하세요.</span></div>
+ <pre id="batch-reaction-result" class="batch-status" role="status"></pre>
 </details>
 
 </details>
@@ -2126,7 +2128,37 @@ function relativeEnergy(a,b,metric){
  if(!comparableEnergy(a,metric)||!comparableEnergy(b,metric))return '값 또는 수렴 근거 없음';
  return a[metric]-b[metric];
 }
+const batchReactionCoefficients=new Map();
+function reactionDifference(terms,metric){
+ if(!terms.some(t=>t.coefficient<0)||!terms.some(t=>t.coefficient>0))throw Error('반응물과 생성물을 각각 지정하세요.');
+ const reference=terms[0].analysis,atoms=new Map();
+ let charge=0,value=0;
+ for(const {analysis:a,coefficient:n} of terms){
+  if(!Number.isSafeInteger(n)||!n||Math.abs(n)>100)throw Error('반응 계수는 절댓값 1–100의 정수를 사용하세요.');
+  if(!a.Settings||a.Settings!==reference.Settings)throw Error('반응 항의 계산 설정이 일치해야 합니다.');
+  if(!Number.isInteger(a.Charge)||!Number.isInteger(a.Multiplicity)||a.Multiplicity<1||!comparableEnergy(a,metric))throw Error('반응 항에 전자 상태, 수렴 또는 에너지 근거가 없습니다.');
+  if(['Gibbs','Enthalpy'].includes(metric)&&(!a.Temperature||a.Temperature!==reference.Temperature))throw Error('같은 온도의 열화학 데이터가 필요합니다.');
+  const formula=a.MolecularFormula||'',parts=[...formula.matchAll(/([A-Z][a-z]?)([1-9][0-9]*)?/g)];
+  if(!parts.length||parts.map(p=>p[0]).join('')!==formula)throw Error('반응 항에 검증된 분자식이 필요합니다.');
+  for(const [,symbol,count] of parts)atoms.set(symbol,(atoms.get(symbol)||0)+n*Number(count||1));
+  charge+=n*a.Charge;value+=n*a[metric];
+ }
+ if(charge||[...atoms.values()].some(Boolean))throw Error('반응식의 원자 수 또는 총 전하가 보존되지 않습니다.');
+ return value;
+}
+$('batch-reaction-run').onclick=()=>{
+ const output=$('batch-reaction-result'),metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value;
+ const terms=batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key)&&batchReactionCoefficients.has(r.key))
+  .map(r=>({...r,coefficient:batchReactionCoefficients.get(r.key)}));
+ try{
+  const delta=reactionDifference(terms,metric);
+  output.textContent=metric+' Δ = Σ(계수 × 에너지) = '+(delta*researchEnergyUnits[unit]).toFixed(6)+' '+unit+
+   '\n'+terms.map(t=>t.coefficient+' × '+t.label+' · '+t.analysis.Filename).join('\n')+
+   '\n전자 상태의 결합 및 반응 경로는 별도 확인이 필요합니다. 표준상태·저주파 보정값은 적용하지 않습니다.';
+ }catch(e){output.textContent=e.message;}
+};
 function renderBatchRelative(){
+ $('batch-reaction-result').textContent='';
  const metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value,factor=researchEnergyUnits[unit];
  const query=$('batch-relative-search').value.trim().toLowerCase();
  const ref=batchRelativeRows.find(r=>r.key===batchRelativeRef&&batchRelativeSelected.has(r.key));
@@ -2147,6 +2179,12 @@ function renderBatchRelative(){
    comparableEnergy(a,metric)?(a[metric]*factor).toFixed(6)+' '+unit:'Unavailable',
    typeof delta==='number'?(delta*factor).toFixed(6)+' '+unit:delta];
   for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}
+  const coefficientCell=document.createElement('td'),coefficient=document.createElement('input');
+  coefficient.type='number';coefficient.step='1';coefficient.min='-100';coefficient.max='100';coefficient.style.width='65px';
+  coefficient.value=batchReactionCoefficients.get(row.key)??'';coefficient.disabled=!select.checked;
+  coefficient.setAttribute('aria-label',row.label+' 반응 계수');
+  coefficient.oninput=()=>{if(!coefficient.value||Number(coefficient.value)===0)batchReactionCoefficients.delete(row.key);else batchReactionCoefficients.set(row.key,Number(coefficient.value));$('batch-reaction-result').textContent='';};
+  coefficientCell.append(coefficient);tr.append(coefficientCell);
   body.append(tr);
  }
 }
