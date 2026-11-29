@@ -50,3 +50,10 @@
 - Phase 1 increment adds Batch editor tools, staged input and producer-output integrity, and draft flush on normal close. Phase 2 increment adds source-line OUT diagnostics to the parser and failure reports.
 - Licensed workstation minimum acceptance uses W2 with an installed ORCA 6.0.1 or 6.1.x. After running both stages, use `tests/windows-orca6-smoke-check.ps1 -OrcaExe <absolute-exe> -JobFolder <result-folder> -RequireBothStates -RequireFrequency`. Then compare an approved Batch INP to the saved execution INP and check the real OUT. For Triplet GBW/CUBE acceptance, use `tests/Windows-Triplet-RealORCA-Acceptance.ps1`. Repeat separately per engine version.
 - Pending work includes Queue mass actions, generated Hessian and arbitrary external input provenance, scientifically guided recovery workflows, and Phases 3–8.
+
+## v1.12.0-rc.1 candidate work
+
+- Branch `feat/batch-stability-recovery` continues the reviewed `v1.11.0` baseline through the preceding diagnostics and research-comparison branches.
+- Queue supports selected hold release/cancel/history removal, failed-only retry, and explicit restart from a verified prefix. The failed run's original folder remains available. Recovery drafts show original and final INP during their next approval.
+- Added configurable result evidence columns and selected CSV/TXT/Markdown export, an evidence-labelled D9 Gibbs SVG, and single-electron excited-state redox estimates recording E00 source, solvent and electrode.
+- Remaining work includes Windows crash/orphan recovery, arbitrary external-reference and Hessian provenance, general multi-path TS/IRC confirmation and energy corrections, advanced spectroscopy and orbital/trajectory visualization, and full project archive/migration. See the licensed-workstation checks in the preceding section.
