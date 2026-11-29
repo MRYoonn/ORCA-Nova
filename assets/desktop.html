@@ -2607,6 +2607,10 @@ setInterval(()=>{const select=$('viz-job'),saved=select.value,jobs=batchQueueSta
 <dialog id="xyz3d-dialog" class="xyz3d-dialog" aria-labelledby="xyz3d-title">
  <div class="xyz3d-head"><strong id="xyz3d-title">XYZ · 3D Structure</strong><button type="button" class="btn small ghost" id="xyz3d-close">닫기 ×</button></div>
  <div id="xyz3d-info" class="xyz3d-note" role="status"></div>
+ <details><summary>길이 · 각도 · 이면각 측정</summary>
+  <div class="batch-controls"><label>원자 번호 2–4개 (0부터 시작) <input class="control" id="xyz3d-measure-indices" placeholder="0 1 2 3"></label><button class="btn small ghost" id="xyz3d-measure" type="button">측정</button></div>
+  <div class="xyz3d-note" id="xyz3d-measure-result" role="status"></div>
+ </details>
  <canvas id="xyz3d-canvas" aria-label="회전 가능한 XYZ 3D 구조. 원자를 클릭하면 ORCA 인덱스를 확인합니다."></canvas>
  <div class="xyz3d-controls">
   <label><input id="xyz3d-indices" type="checkbox" checked>원자 번호 표시 (ORCA 0-based)</label>
@@ -2651,10 +2655,37 @@ function xyz3DParse(text){
  }
  return {atoms,bonds,extent:Math.max(extent,0.5)};
 }
+function xyzMeasure(atoms,indices){
+ if(indices.length<2||indices.length>4||new Set(indices).size!==indices.length||indices.some(i=>!Number.isSafeInteger(i)||!atoms[i]))throw Error('서로 다른 0-based 원자 번호를 확인하세요.');
+ const positions=indices.map(i=>{const a=atoms[i];return [a.x,a.y,a.z];});
+ const subtract=(a,b)=>a.map((v,i)=>v-b[i]),dot=(a,b)=>a.reduce((sum,v,i)=>sum+v*b[i],0);
+ const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+ const scale=(a,x)=>a.map(v=>v*x);
+ const norm=a=>Math.hypot(...a);
+ const unit=a=>{const length=norm(a);if(length<1e-10)throw Error('겹치거나 일직선인 좌표의 각도를 정할 수 없습니다.');return scale(a,1/length);};
+ const a=subtract(positions[0],positions[1]);
+ if(indices.length===2)return {value:norm(a),unit:'Å'};
+ const b=unit(subtract(positions[2],positions[1]));
+ if(indices.length===3)return {value:Math.acos(Math.max(-1,Math.min(1,dot(unit(a),b))))*180/Math.PI,unit:'°'};
+ const c=subtract(positions[3],positions[2]);
+ const v=unit(subtract(a,scale(b,dot(a,b)))),w=unit(subtract(c,scale(b,dot(c,b))));
+ return {value:Math.atan2(dot(cross(b,v),w),dot(v,w))*180/Math.PI,unit:'°'};
+}
+$('xyz3d-measure-indices').oninput=()=>{$('xyz3d-measure-result').textContent='';};
+$('xyz3d-measure').onclick=()=>{
+ const target=$('xyz3d-measure-result');
+ try{
+  const input=$('xyz3d-measure-indices').value.trim();
+  const indices=input.split(/[\s,]+/).map(s=>/^\d+$/.test(s)?Number(s):NaN);
+  const r=xyzMeasure(xyz3dView.atoms,indices);
+  target.textContent=indices.map(i=>xyz3dView.atoms[i].element+i).join('–')+' · '+r.value.toFixed(4)+' '+r.unit;
+ }catch(e){target.textContent=e.message;}
+};
 function xyz3DOpen(name,text){
  try{
   const data=xyz3DParse(text);
   Object.assign(xyz3dView,data,{name:String(name),selected:-1,marks:{C5:null,C6:null},yaw:-0.5,pitch:0.35,zoom:1,drag:null});
+  $('xyz3d-measure-indices').value='';$('xyz3d-measure-result').textContent='';
   $('xyz3d-title').textContent=String(name)+' · 3D Structure';
   $('xyz3d-info').textContent=data.atoms.length+' atoms · '+data.bonds.length+' 추정 bonds · 좌표 단위 Å';
   $('xyz3d-selected').textContent='원자를 클릭해 ORCA index를 확인하세요.';

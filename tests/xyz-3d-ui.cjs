@@ -57,6 +57,11 @@ const xyz='3\nWater\nO 0.0000 0.0000 0.0000\nH 0.7586 0.0000 0.5043\nH -0.7586 0
   await page.locator('#batch-editor-3d').first().click();
   assert((await page.locator('#xyz3d-title').innerText()).includes('batch.xyz'));
   await page.locator('#xyz3d-close').click();
+  const measures=await page.evaluate(()=>{
+   const a=[{x:1,y:0,z:0},{x:0,y:0,z:0},{x:0,y:1,z:0},{x:0,y:1,z:1}];
+   return [xyzMeasure(a,[0,1]).value,xyzMeasure(a,[0,1,2]).value,Math.abs(xyzMeasure(a,[0,1,2,3]).value)];
+  });
+  assert.deepEqual(measures,[1,90,90]);
   const failures=await page.evaluate(()=>{
    const bad=['2\nmissing\nH 0 0 0\n','1\nbad\nH NaN 0 0\n','1\nbad\nQx 0 0 0\n'];
    return bad.map(input=>{try{xyz3DParse(input);return false}catch(e){return true}});
