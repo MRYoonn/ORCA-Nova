@@ -3,8 +3,6 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -55,18 +53,4 @@ func queuePreview(jobs []RunRequest) []queuePreviewJob {
 		preview = append(preview, row)
 	}
 	return preview
-}
-
-func checkReviewedInput(folder string, req RunRequest, stage Stage) error {
-	for _, file := range req.Files {
-		if file.Name != stage.Input {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(folder, stage.Input))
-		if err == nil && string(data) == file.Content {
-			return nil
-		}
-		break
-	}
-	return fmt.Errorf("%s: 저장된 INP가 승인한 최종 INP와 다릅니다", stage.Input)
 }

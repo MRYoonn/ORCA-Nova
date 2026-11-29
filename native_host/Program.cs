@@ -120,6 +120,21 @@ namespace ORCANovaUI {
                         cancelClose=true;
                         return;
                     }
+                    if (web.CoreWebView2 != null) {
+                        var save = await web.CoreWebView2.ExecuteScriptAsync("(async()=>{await batchPrepareClose()})()");
+                        // ExecuteScriptAsync does not await page promises. A
+                        // native close polls the synchronous draft state.
+                        for (int attempt = 0; attempt < 40; attempt++) {
+                            save = await web.CoreWebView2.ExecuteScriptAsync("typeof batchDraftRevision==='undefined'||batchDraftRevision===batchDraftSaved");
+                            if (save == "true") break;
+                            await Task.Delay(100);
+                        }
+                        if (save != "true") {
+                            MessageBox.Show("Batch 초안을 저장하지 못했습니다. 저장 상태를 확인한 후 다시 닫아 주세요.", "ORCA Nova");
+                            cancelClose = true;
+                            return;
+                        }
+                    }
                     var quit = new Uri(localUrl).GetLeftPart(UriPartial.Authority) + "/api/quit?session=" + Uri.EscapeDataString(session);
                     client.DefaultRequestHeaders.Add("X-ORCA-Session",session);
                     using (var reply = await client.PostAsync(quit, new StringContent("{}", System.Text.Encoding.UTF8, "application/json"))) {

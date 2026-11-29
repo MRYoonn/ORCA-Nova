@@ -275,7 +275,6 @@ func (q *JobQueue) dispatchLocked() {
 		e.worker = worker
 		e.State = "Running"
 		e.Job.State = "running"
-		e.Job.reviewedInput = e.ReviewedInput
 		e.Job.Started = time.Now().Format(time.RFC3339)
 		e.Job.Finished = ""
 		worker.onChange = func() { q.mu.Lock(); defer q.mu.Unlock(); _ = q.saveLocked() }

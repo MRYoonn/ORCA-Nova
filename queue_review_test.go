@@ -103,7 +103,7 @@ func TestReviewedInputDiskChangeFailsBeforeLaunch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	job := &Job{Folder: folder, State: "running", reviewedInput: true}
+	job := &Job{Folder: folder, State: "running"}
 	path := filepath.Join(folder, req.Stages[0].Input)
 	if err := os.WriteFile(path, []byte("different from approved"), 0600); err != nil {
 		t.Fatal(err)

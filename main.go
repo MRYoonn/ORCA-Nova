@@ -72,7 +72,6 @@ type Job struct {
 	stageStarted    time.Time
 	stageKey        string
 	stageKeys       []string
-	reviewedInput   bool
 }
 type App struct {
 	updating bool
@@ -681,18 +680,27 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			}
 		})
 	}()
-	for i, stage := range req.Stages {
-		if j.reviewedInput {
-			if err:=checkReviewedInput(j.Folder,req,stage);err!=nil {
-				a.failure(j,err.Error(),"")
-				return
-			}
-		}
+	integrity:=newStageIntegrity(j.Folder,req.Files)
+	for i,stage:=range req.Stages {
+
 		done := false
 		for _, name := range j.CompletedStages {
 			if name == stage.Input {
 				done = true
 			}
+		}
+		if done && stage.HAT!="" && stage.HAT!="irc" {
+			if err:=checkHATCheckpoint(j.Folder,req,stage);err!=nil {
+				a.failure(j,err.Error(),"")
+				return
+			}
+			digest,err:=hashHATArtifact(j.Folder,stage.Input)
+			if err!=nil {a.failure(j,err.Error(),"");return}
+			integrity.inputs[strings.ToLower(stage.Input)]=digest
+		}
+		if err:=integrity.check(stage,req.Triplet!=nil);err!=nil {
+			a.failure(j,err.Error(),"")
+			return
 		}
 		if done {
 			if err := validateStage(j.Folder, stage); err != nil {
@@ -704,6 +712,10 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 					a.failure(j, "완료 Triplet 단계 검사 실패: "+err.Error(), "")
 					return
 				}
+			}
+			if err:=integrity.record(stage,req.Triplet!=nil,true);err!=nil {
+				a.failure(j,err.Error(),"")
+				return
 			}
 			verifiedStages = append(verifiedStages, stage.Input)
 			continue
@@ -732,7 +744,7 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			a.failure(j, "필요한 XYZ 파일이 없어요: "+stage.Source, outPath)
 			return
 		}
-		out, err := os.Create(outPath)
+		out, err := os.OpenFile(outPath,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
 		if err != nil {
 			a.failure(j, "OUT 파일 생성 실패: "+err.Error(), outPath)
 			return
@@ -804,6 +816,10 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 				a.failure(j, "Triplet Transfer 단계 검사 실패: "+err.Error(), outPath)
 				return
 			}
+		}
+		if err:=integrity.record(stage,req.Triplet!=nil,false);err!=nil {
+			a.failure(j,err.Error(),outPath)
+			return
 		}
 		if err:=recordHATCheckpoint(j.Folder,stage);err!=nil {
 			a.failure(j,"HAT checkpoint 저장 실패: "+err.Error(),outPath)

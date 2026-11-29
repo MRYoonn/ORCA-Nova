@@ -1,7 +1,7 @@
 name: XYZ Manager and Batch Browser QA
 on:
   push:
-    branches: ['feat/xyz-manager-batch-ux-*', 'feat/xyz-3d-*', 'feat/batch-presets-*', 'feat/hat-*', 'feat/batch-final-*']
+    branches: ['feat/xyz-manager-batch-ux-*', 'feat/xyz-3d-*', 'feat/batch-presets-*', 'feat/hat-*', 'feat/batch-final-*', 'feat/batch-stability-*']
   pull_request:
     paths:
       - 'assets/desktop.html'

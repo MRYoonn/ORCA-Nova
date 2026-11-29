@@ -1161,7 +1161,7 @@ function updateSingleFolder(job){
  if(label){label.textContent=job?.folder||'아직 생성된 단일 계산 결과 폴더가 없습니다.';label.title=job?.folder||'';}
 }
 $('desktop-reveal').addEventListener('click',openSingleResultFolder);
-document.getElementById('desktop-quit').addEventListener('click',async()=>{if(lastDesktopState?.job?.state==='running'){toast('진행 중인 계산을 중단한 뒤 종료하세요.');return}try{await desktopAPI('quit',{});window.close();document.body.innerHTML='<div style="font:18px sans-serif;color:white;background:#111;padding:40px">ORCA Nova가 종료됐어요. 이 창을 닫아주세요.</div>';}catch(e){desktopMessage(e.message,true)}});
+document.getElementById('desktop-quit').addEventListener('click',async()=>{if(lastDesktopState?.job?.state==='running'){toast('진행 중인 계산을 중단한 뒤 종료하세요.');return}try{if(!await batchPrepareClose())throw Error('Batch 초안을 저장할 수 없습니다.');await desktopAPI('quit',{});window.close();document.body.innerHTML='<div style="font:18px sans-serif;color:white;background:#111;padding:40px">ORCA Nova가 종료됐어요. 이 창을 닫아주세요.</div>';}catch(e){desktopMessage(e.message,true)}});
 $('desktop-clear-xyz').addEventListener('click',()=>{
  if(!xyzOriginal&&!desktopXYZ.size)return;
  if(!confirm('기본·추가 XYZ 등록을 모두 비울까요? 원본 파일과 이미 제출한 Queue는 유지됩니다.'))return;
@@ -1260,6 +1260,16 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 .batch-modified{font-size:10px;color:#ffce94}
 .batch-auto-edit{display:block;font-size:11px;color:#b7cde3;margin:5px 0}
 #batch-editor{display:block;width:100%;min-height:190px;resize:vertical;background:#0c1624;color:#e0efff;border:1px solid #45617a;border-radius:6px;padding:9px;font:12px/1.5 monospace;tab-size:2}
+#batch-molecules{resize:vertical;height:240px;min-height:90px;max-height:65vh}
+.batch-code{display:grid;grid-template-columns:auto minmax(0,1fr);background:#0c1624;border:1px solid #45617a;border-radius:6px;margin-top:6px}
+.batch-code-body{position:relative;min-width:0}
+#batch-editor,#batch-highlight,#batch-line-numbers{font:12px/18px monospace;padding:8px;tab-size:2;margin:0;box-sizing:border-box}
+#batch-editor{position:relative;min-height:190px;resize:vertical;color:transparent;caret-color:#fff;background:transparent;border:0}
+#batch-editor::selection{background:#3d657a99;color:transparent}
+#batch-highlight,#batch-line-numbers{white-space:pre;overflow:hidden;pointer-events:none}
+#batch-highlight{position:absolute;inset:0;color:#d8e7f4}
+#batch-line-numbers{height:190px;color:#819bb5;text-align:right;border-right:1px solid #344c63}
+.inp-keyword{color:#a8dcff}.inp-directive{color:#f1bd83}.inp-comment{color:#829bb1}
 .batch-editor-footer{margin:5px 0 0}
 .batch-review-dialog{width:min(900px,92vw);max-height:88vh;padding:16px;border:1px solid #45617a;border-radius:10px;background:#142337;color:#dfecf9}
 .batch-review-dialog::backdrop{background:#000a}
@@ -1312,7 +1322,21 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
     <label>Multiplicity <input class="control" id="batch-editor-mult" type="number" min="1" step="1"></label>
    </div>
    <label class="batch-auto-edit"><input type="checkbox" id="batch-editor-auto"> 이 분자의 편집 INP에 Auto PAL/MaxCore 적용</label>
-   <textarea id="batch-editor" aria-label="선택 단계 INP 편집" spellcheck="false"></textarea>
+   <div class="batch-controls">
+    <button class="btn small ghost" id="batch-undo" type="button">실행 취소</button>
+    <button class="btn small ghost" id="batch-redo" type="button">다시 실행</button>
+    <button class="btn small ghost" id="batch-duplicate" type="button">분자·계산 복제</button>
+   </div>
+   <details><summary>INP 검색 및 치환</summary><div class="batch-controls">
+    <input class="control" id="batch-find" aria-label="검색어" placeholder="검색어">
+    <input class="control" id="batch-replacement" aria-label="치환 문자열" placeholder="치환 문자열">
+    <button class="btn small ghost" id="batch-find-next">다음 찾기</button>
+    <button class="btn small ghost" id="batch-replace">선택 치환</button>
+   </div></details>
+   <div class="batch-code">
+    <pre id="batch-line-numbers" aria-hidden="true"></pre>
+    <div class="batch-code-body"><pre id="batch-highlight" aria-hidden="true"></pre><textarea id="batch-editor" aria-label="선택 단계 INP 편집" spellcheck="false" wrap="off"></textarea></div>
+   </div>
    <div class="batch-controls batch-editor-footer">
     <span id="batch-editor-info" class="batch-note" aria-live="polite"></span>
     <button id="batch-editor-3d" class="btn small ghost">3D 미리보기</button>
@@ -1374,26 +1398,36 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 // Batch imports are isolated from the single-molecule editor. Only explicit
 // Apply/Charge/Multiplicity actions regenerate a molecule's captured request.
 const batchMolecules=[];
-let batchDraftRevision=0,batchDraftSaved=0,batchDraftTimer,batchDraftSaving=false;
+let batchDraftRevision=0,batchDraftSaved=0,batchDraftTimer,batchDraftSaving=null;
 function batchSaveDraft(){
  batchDraftRevision++;
  $('batch-draft-state').textContent='초안 저장 중…';
  clearTimeout(batchDraftTimer);batchDraftTimer=setTimeout(batchFlushDraft,180);
 }
 async function batchFlushDraft(){
- if(batchDraftSaving||batchDraftRevision===batchDraftSaved)return;
- batchDraftSaving=true;
+ if(batchDraftSaving)return batchDraftSaving;
+ if(batchDraftRevision===batchDraftSaved)return true;
  const revision=batchDraftRevision;
  const molecules=batchMolecules.map(({marker,xyz,...data})=>data);
- try{
-  await desktopAPI('queue/draft',{molecules});
-  batchDraftSaved=revision;
-  if(revision===batchDraftRevision)$('batch-draft-state').textContent='초안 저장됨';
- }catch(e){$('batch-draft-state').textContent='초안 저장 실패 · '+e.message;}
- finally{
-  batchDraftSaving=false;
-  if(revision!==batchDraftRevision)batchFlushDraft();
+ batchDraftSaving=(async()=>{
+  try{
+   await desktopAPI('queue/draft',{molecules});
+   batchDraftSaved=revision;
+   if(revision===batchDraftRevision)$('batch-draft-state').textContent='초안 저장됨';
+   return true;
+  }catch(e){$('batch-draft-state').textContent='초안 저장 실패 · '+e.message;return false;}
+ })();
+ const ok=await batchDraftSaving;
+ batchDraftSaving=null;
+ if(ok&&revision!==batchDraftRevision)return batchFlushDraft();
+ return ok;
+}
+async function batchPrepareClose(){
+ clearTimeout(batchDraftTimer);
+ while(batchDraftRevision!==batchDraftSaved){
+  if(!await batchFlushDraft())return false;
  }
+ return true;
 }
 async function batchRestoreDraft(){
  try{
@@ -1468,7 +1502,7 @@ function batchCapture(m){
   m.request={label:filenameStem(m.name)+'_'+active,files:[...files].map(([name,content])=>({name,content})),stages:jobs};m.preset=calc(active).name;batchRememberGenerated(m);
  }finally{loadedXYZ=saved.loadedXYZ;xyzOriginal=saved.xyzOriginal;xyzAtomCount=saved.xyzAtomCount;activeStage=saved.activeStage;active=saved.active;$('charge').value=saved.charge;$('mult').value=saved.mult;}
 }
-let batchEditing=null;
+let batchEditing=null,batchSelectionAnchor=null;
 const batchXYZHeader=/^([\t ]*\*[\t ]+xyzfile[\t ]+)([+-]?\d+)([\t ]+)(\d+)([\t ]+)(\S+)/im;
 function batchInput(m,name){return m?.request?.files.find(f=>f.name===name)}
 function batchReference(m,name){return m?.reference?.find(f=>f.name===name)?.content}
@@ -1495,7 +1529,14 @@ function batchRenderMolecules(){
   open.append(document.createTextNode(m.original));
   const info=document.createElement('small');info.append(document.createTextNode((m.presetId||'Imported')+' · '));
   m.marker=document.createElement('span');m.marker.textContent=m.custom?'Modified':'자동 생성';info.append(m.marker);
-  open.append(info);open.onclick=()=>{batchEditing=m;batchRenderMolecules()};
+  open.append(info);open.onclick=event=>{
+   if(event.shiftKey&&batchMolecules.includes(batchSelectionAnchor)){
+    const a=batchMolecules.indexOf(batchSelectionAnchor),b=batchMolecules.indexOf(m);
+    for(const item of batchMolecules.slice(Math.min(a,b),Math.max(a,b)+1))item.selected=true;
+   }else if(event.ctrlKey||event.metaKey){m.selected=!m.selected;batchSelectionAnchor=m;}
+   else batchSelectionAnchor=m;
+   batchEditing=m;batchRenderMolecules();
+  };
   row.append(selected,included,open);list.append(row);
  }
  batchRenderEditor();batchUpdateSelection();batchUpdateBudget();
@@ -1514,7 +1555,7 @@ function batchRenderEditor(){
 }
 function batchRenderStage(){
  const m=batchEditing,f=batchInput(m,m.stageName),expected=batchReference(m,m.stageName)||f.content;
- $('batch-editor').value=f.content;
+ $('batch-editor').value=f.content;batchPaintInput();batchHistoryButtons();
  const state=expected.match(batchXYZHeader);
  $('batch-editor-charge').value=state?.[2]??'';
  $('batch-editor-mult').value=state?.[4]??'';
@@ -1522,13 +1563,95 @@ function batchRenderStage(){
  $('batch-editor-auto').disabled=!m.custom;
  batchStageInfo();
 }
+const batchElements=('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og').toLowerCase().split(' ');
 function batchStageInfo(){
  const m=batchEditing,f=batchInput(m,m.stageName),actual=f.content.match(batchXYZHeader);
- const expected=batchReference(m,f.name)?.match(batchXYZHeader);
- const mismatch=expected&&actual&&(Number(expected[2])!==Number(actual[2])||Number(expected[4])!==Number(actual[4]));
- $('batch-editor-info').textContent=f.name+(m.custom?' · 편집 반영됨':'')+
-  (mismatch?` · INP Charge ${actual[2]} / Multiplicity ${actual[4]} (설정과 다름)`:'');
+ const expected=batchReference(m,f.name),notes=[];
+ if(expected&&batchScientificSignature(expected)!==batchScientificSignature(f.content))notes.push('단계 설정과 INP가 다릅니다');
+ if(!actual)notes.push('* xyzfile 줄을 확인하세요');
+ else{
+  const stage=m.request.stages.find(s=>s.input===f.name),visited=new Set();
+  let source=actual[6].replace(/^["']|["']$/g,'');
+  while(source&&!batchInput(m,source)&&!visited.has(source)){
+   visited.add(source);source=m.request.stages.find(s=>stageOutputName(s)===source)?.source;
+  }
+  const xyz=batchInput(m,source)?.content;
+  if(xyz){
+   const n=parseXYZ(xyz),symbols=xyz.trim().split(/\r?\n/).slice(2,2+n).map(line=>batchElements.indexOf(line.trim().split(/\s+/)[0].toLowerCase())+1);
+   if(n&&symbols.length===n&&symbols.every(Boolean)){
+    const electrons=symbols.reduce((a,b)=>a+b,0)-Number(actual[2]),mult=Number(actual[4]);
+    if(electrons<=0||mult<1||mult>electrons+1||(electrons+mult)%2!==1)notes.push(electrons+' 전자 / Multiplicity '+mult+' 불일치');
+    else notes.push(electrons+' 전자 · Multiplicity '+mult);
+   }
+  }
+  if(source&&stage&&actual[6].replace(/^["']|["']$/g,'')!==stage.source)notes.push('단계 XYZ 참조와 INP가 다릅니다');
+ }
+ $('batch-editor-info').textContent=[f.name,...notes].join(' · ');
 }
+const batchHistory=new WeakMap(),batchEditor=$('batch-editor');
+function batchHistoryButtons(){
+ const history=batchHistory.get(batchInput(batchEditing,batchEditing.stageName));
+ $('batch-undo').disabled=!history?.undo.length;$('batch-redo').disabled=!history?.redo.length;
+}
+function batchPaintInput(){
+ const lines=batchEditor.value.split('\n');
+ $('batch-line-numbers').textContent=lines.map((_,i)=>i+1).join('\n')+'\n';
+ $('batch-highlight').innerHTML=lines.map(line=>{
+  const at=line.indexOf('#'),body=at<0?line:line.slice(0,at),comment=at<0?'':line.slice(at);
+  const kind=/^\s*!/.test(body)?'inp-keyword':/^\s*[%*]/.test(body)?'inp-directive':'';
+  return (kind?'<span class="'+kind+'">'+esc(body)+'</span>':esc(body))+(comment?'<span class="inp-comment">'+esc(comment)+'</span>':'');
+ }).join('\n')+'\n';
+ batchEditor.onscroll();
+}
+batchEditor.onscroll=()=>{
+ $('batch-highlight').scrollTop=batchEditor.scrollTop;$('batch-highlight').scrollLeft=batchEditor.scrollLeft;
+ $('batch-line-numbers').scrollTop=batchEditor.scrollTop;
+};
+new ResizeObserver(()=>{
+ $('batch-line-numbers').style.height=batchEditor.offsetHeight+'px';batchEditor.onscroll();
+}).observe(batchEditor);
+function batchWriteEditor(historyAction=''){
+ const m=batchEditing,f=batchInput(m,m.stageName);
+ if(f.content===batchEditor.value)return;
+ const h=batchHistory.get(f)||{undo:[],redo:[],time:0};
+ if(!historyAction){
+  const now=Date.now();
+  if(now-h.time>500||!h.undo.length){h.undo.push(f.content);if(h.undo.length>12)h.undo.shift();}
+  h.time=now;h.redo=[];
+ }
+ batchHistory.set(f,h);f.content=batchEditor.value;batchMarkModified(m);$('batch-editor-auto').disabled=false;
+ $('batch-editor-auto').checked=!!m.autoEdited;batchStageInfo();batchUpdateBudget();batchSaveDraft();
+ batchPaintInput();batchHistoryButtons();
+}
+function batchMoveHistory(direction){
+ const f=batchInput(batchEditing,batchEditing.stageName),h=batchHistory.get(f);
+ if(!h?.[direction].length)return;
+ h[direction==='undo'?'redo':'undo'].push(f.content);h.time=0;
+ batchEditor.value=h[direction].pop();batchWriteEditor(direction);batchEditor.focus();
+}
+$('batch-undo').onclick=()=>batchMoveHistory('undo');$('batch-redo').onclick=()=>batchMoveHistory('redo');
+batchEditor.onkeydown=event=>{
+ if(!(event.ctrlKey||event.metaKey)||!['z','y'].includes(event.key.toLowerCase()))return;
+ event.preventDefault();batchMoveHistory(event.shiftKey||event.key.toLowerCase()==='y'?'redo':'undo');
+};
+$('batch-find-next').onclick=()=>{
+ const word=$('batch-find').value;if(!word)return;
+ const at=batchEditor.value.indexOf(word,batchEditor.selectionEnd),next=at<0?batchEditor.value.indexOf(word):at;
+ if(next<0){batchMessage('INP에서 검색어를 찾지 못했습니다.');return;}
+ batchEditor.focus();batchEditor.setSelectionRange(next,next+word.length);
+};
+$('batch-replace').onclick=()=>{
+ const word=$('batch-find').value;
+ if(!word||batchEditor.value.slice(batchEditor.selectionStart,batchEditor.selectionEnd)!==word){$('batch-find-next').click();return;}
+ batchEditor.setRangeText($('batch-replacement').value,batchEditor.selectionStart,batchEditor.selectionEnd,'end');batchWriteEditor();batchEditor.focus();
+};
+$('batch-duplicate').onclick=()=>{
+ const {marker,...original}=batchEditing,copy=structuredClone(original);
+ let index=2;
+ while(batchMolecules.some(m=>m.request.label===original.request.label+'_copy'+index))index++;
+ copy.original=original.original+' · 복제 '+index;copy.request.label=original.request.label+'_copy'+index;copy.selected=false;copy.included=false;
+ batchMolecules.push(copy);batchEditing=copy;batchRenderMolecules();batchSaveDraft();
+};
 const batchPreset=$('batch-editor-preset');
 batchPreset.add(new Option('Imported INP','__imported__',true));batchPreset.options[0].disabled=true;
 for(const group of GROUPS){
@@ -1547,11 +1670,7 @@ batchPreset.onchange=()=>{
  m.presetId=id;batchCapture(m);m.custom=false;m.autoEdited=false;batchRenderMolecules();batchSaveDraft();
 };
 $('batch-editor-stage').onchange=e=>{batchEditing.stageName=e.target.value;batchRenderStage();batchSaveDraft()};
-$('batch-editor').oninput=e=>{
- const m=batchEditing,f=batchInput(m,m.stageName);
- f.content=e.target.value;batchMarkModified(m);$('batch-editor-auto').disabled=false;
- $('batch-editor-auto').checked=!!m.autoEdited;batchStageInfo();batchUpdateBudget();batchSaveDraft();
-};
+batchEditor.oninput=()=>batchWriteEditor();
 $('batch-editor-auto').onchange=e=>{batchEditing.autoEdited=e.target.checked;batchUpdateBudget();batchSaveDraft()};
 function batchSetState(key,value){
  const m=batchEditing,f=batchInput(m,m.stageName),expected=m.reference.find(x=>x.name===f.name);
