@@ -57,3 +57,8 @@
 - Queue supports selected hold release/cancel/history removal, failed-only retry, and explicit restart from a verified prefix. The failed run's original folder remains available. Recovery drafts show original and final INP during their next approval.
 - Added configurable result evidence columns and selected CSV/TXT/Markdown export, an evidence-labelled D9 Gibbs SVG, and single-electron excited-state redox estimates recording E00 source, solvent and electrode.
 - Remaining work includes Windows crash/orphan recovery, arbitrary external-reference and Hessian provenance, general multi-path TS/IRC confirmation and energy corrections, advanced spectroscopy and orbital/trajectory visualization, and full project archive/migration. See the licensed-workstation checks in the preceding section.
+
+## v1.12.0-rc.2 candidate work
+
+- Adds native Excel export for selected comparison rows, including numeric energy cells, literal OUT paths and blank cells for missing energy. Verified authenticated download in Chromium and read the resulting workbook with `openpyxl`.
+- Adds duplication of selected Queue jobs into independent excluded Batch drafts. Chromium verifies two selected requests retain both workflow stages and require a separate execution review.
