@@ -1,9 +1,9 @@
 {
-  "tag": "v1.10.0",
+  "tag": "v1.11.0",
   "prerelease": false,
   "source": "approved-main-merge",
-  "summary": "Explicit user-approved stable promotion of verified v1.10.0-rc.1 source merged in PR #60. Real D9 ORCA execution, Hessian reuse and ORCA 7 remain unverified and are disclosed.",
+  "summary": "User-approved Stable release of the verified Batch final INP editor. Windows and Chromium passed on e64328d. Licensed ORCA calculation was unavailable.",
   "release_type": "stable",
   "stable_release_blocked": false,
-  "previous_stable": "v1.9.1"
+  "previous_stable": "v1.10.0"
 }
