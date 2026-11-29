@@ -45,9 +45,25 @@ const fs=require('fs'),assert=require('assert');
  assert.equal(await page.evaluate(()=>batchMolecules[1].request.stages[1].source),'first.xyz');
  await page.locator('#batch-drop').dispatchEvent('drop',{dataTransfer:await page.evaluateHandle(xyz=>{const dt=new DataTransfer();dt.items.add(new File([xyz],'drop.xyz',{type:'text/plain'}));return dt},xyz)});await page.waitForFunction(()=>batchMolecules.some(m=>m.name==='drop.xyz'));
 
- compareMode=true;await page.locator('.batch-comparison summary').click();await page.locator('#batch-compare-refresh').click();await page.waitForFunction(()=>batchComparisonRows.length===2);
+ compareMode=true;await page.locator('.batch-comparison > summary').click();await page.locator('#batch-compare-refresh').click();await page.waitForFunction(()=>batchComparisonRows.length===2);
  const comparison=await page.locator('#batch-comparison-body').innerText();assert(comparison.includes('3.14'));assert(comparison.includes('2.71'));assert(comparison.includes('0.125 (Mulliken; ORCA 4 C)'));assert(comparison.includes('-0.25 (Mulliken; ORCA 5 N)'));assert(comparison.includes('Not calculated'));
  const csv=await page.evaluate(()=>batchComparisonCSV());assert(csv.includes('PBE0 def2-SVP'));assert(csv.includes('mol1.xyz'));assert(csv.includes('3.14'));assert(!comparison.includes('C5'));
+ const comparisonChecks=await page.evaluate(()=>{
+  const a={Status:'Completed',Normal:true,SCFConverged:true,MolecularFormula:'H2O',Charge:0,Multiplicity:1,Settings:'pbe0',Electronic:-75,Gibbs:-74,Temperature:298.15};
+  const b={...a,Electronic:-74.9};
+  return {
+   delta:relativeEnergy(b,a,'Electronic'),
+   missing:relativeEnergy({...b,Electronic:null},a,'Electronic'),
+   state:relativeEnergy({...b,Charge:-1},a,'Electronic'),
+   temperature:relativeEnergy({...b,Temperature:300},a,'Gibbs'),
+   method:relativeEnergy({...b,Settings:'b3lyp'},a,'Electronic')
+  };
+ });
+ assert(Math.abs(comparisonChecks.delta-0.1)<1e-10);
+ assert.equal(comparisonChecks.missing,'값 또는 수렴 근거 없음');
+ assert.equal(comparisonChecks.state,'조성 또는 전자 상태 확인 필요');
+ assert.equal(comparisonChecks.temperature,'온도 불일치 또는 누락');
+ assert.equal(comparisonChecks.method,'계산 설정 불일치');
  await page.locator('#batch-atom-a').fill('999');await page.locator('#batch-compare-refresh').click();await page.waitForFunction(()=>batchComparisonRows[0][8]==='Unavailable');
  await page.evaluate(()=>batchPoll());assert((await page.locator('#batch-queue-info').innerText()).includes('약 2분 ~ 약 5분'));
  assert((await page.locator('#batch-queue-info').innerText()).includes('예약 0/4 CPU, 0/8192 MB RAM'));

@@ -77,6 +77,7 @@ type FrontierOrbital struct {
 }
 type OrcaAnalysis struct {
 	Diagnostics []outputDiagnosis `json:",omitempty"`
+	MolecularFormula string `json:",omitempty"`
 	Filename                  string
 	Found                     bool
 	Normal                    bool
@@ -619,6 +620,11 @@ func writeAnalysisReports(folder string, req RunRequest, completed []string) (st
 				report.FinalXYZ = xyz
 			}
 		}
+		source:=stage.Source
+		if report.FinalXYZ!="" {source=report.FinalXYZ}
+		if geometry,err:=readGloriusFile(folder,source);err==nil&&xyzHeader.Match(inp) {
+			report.MolecularFormula=molecularFormula(geometry)
+		}
 		if stage.Goat{report.Found=true;report.Status="Completed";if e:=validateGOAT(folder,stage);e!=nil{report.Status="Failed";report.Warnings=append(report.Warnings,e.Error())};report.Warnings=append(report.Warnings,"GOAT conformer search; this is not DFT SCF, stationary-point or Gibbs validation.")}
 		all = append(all, stageResult{stage, report})
 		if report.Found || parseErr != nil {
@@ -762,4 +768,27 @@ func analysisAvailability(a OrcaAnalysis, inp string) map[string]string {
 		result["Atomic Spin Population"] = "Unavailable"
 	}
 	return result
+}
+
+
+// molecularFormula uses Hill ordering and returns no formula for an invalid XYZ.
+func molecularFormula(xyz string) string {
+	atoms,_,err:=xyzGeometry(xyz)
+	if err!=nil{return ""}
+	counts:=map[string]int{}
+	for _,atom:=range atoms {counts[atom]++}
+	symbols:=make([]string,0,len(counts))
+	for atom:=range counts {symbols=append(symbols,atom)}
+	sort.Strings(symbols)
+	if counts["C"]>0 {
+		symbols=slices.DeleteFunc(symbols,func(a string)bool{return a=="C"||a=="H"})
+		if counts["H"]>0 {symbols=append([]string{"H"},symbols...)}
+		symbols=append([]string{"C"},symbols...)
+	}
+	var formula strings.Builder
+	for _,atom:=range symbols {
+		formula.WriteString(atom)
+		if counts[atom]>1 {formula.WriteString(strconv.Itoa(counts[atom]))}
+	}
+	return formula.String()
 }

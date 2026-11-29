@@ -1391,6 +1391,16 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 <div class="batch-note">Vertical 값은 TD-DFT Root 1의 excitation energy이며 kcal/mol 우선, eV를 병기합니다. Electronic Energy (Eh) 및 서로 다른 Geometry 사이의 Adiabatic 에너지와 구분합니다. 이 표는 Adiabatic 값을 자동 추정하지 않습니다.</div>
 <div class="batch-table-wrap"><table class="batch-table" id="batch-comparison-table"><thead><tr><th>Molecule / 단계</th><th>Status</th><th>Method / Geometry</th><th>Electronic (Eh)</th><th>Vertical S₁ (kcal/mol; eV)</th><th>Vertical T₁ (kcal/mol; eV)</th><th>Spin A (electrons)</th><th>Spin B (electrons)</th></tr></thead><tbody id="batch-comparison-body"><tr><td colspan="8">Not calculated · 결과 새로고침을 선택하세요.</td></tr></tbody></table></div>
 <div class="batch-note" id="batch-comparison-status" role="status"></div>
+<details id="batch-relative"><summary>선택 결과의 상대 에너지</summary>
+ <div class="batch-controls">
+  <input class="control" id="batch-relative-search" type="search" aria-label="비교 결과 검색" placeholder="결과 검색">
+  <label>비교량 <select class="control" id="batch-relative-metric"><option value="Electronic">Electronic</option><option value="Gibbs">Gibbs</option><option value="Enthalpy">Enthalpy</option><option value="ZPE">ZPE</option></select></label>
+  <label>에너지 단위 <select class="control" id="batch-relative-unit"><option>kcal/mol</option><option>kJ/mol</option><option>Eh</option><option>eV</option></select></label>
+  <button class="btn small ghost" id="batch-relative-sort" type="button">값으로 정렬</button>
+ </div>
+ <div class="batch-table-wrap"><table class="batch-table"><thead><tr><th>선택 / 기준</th><th>계산 / 원본 OUT</th><th>조성 · 상태</th><th>절대 에너지</th><th>기준 대비</th></tr></thead><tbody id="batch-relative-body"></tbody></table></div>
+</details>
+
 </details>
 
 </section>
@@ -2102,6 +2112,48 @@ $('batch-pause').onclick=()=>batchAction('pause');$('batch-resume').onclick=()=>
 $('batch-csv').onclick=async()=>{try{const r=await fetch('/api/queue/export?session='+encodeURIComponent(desktopSession));if(!r.ok)throw Error('CSV를 읽지 못했습니다.');download('batch_results.csv',await r.text(),'text/csv;charset=utf-8')}catch(e){batchMessage(e.message,true)}};
 $('batch-txt').onclick=async()=>{try{const r=await fetch('/api/queue/export?format=txt&session='+encodeURIComponent(desktopSession));if(!r.ok)throw Error('TXT 보고서를 읽지 못했습니다.');download('batch_summary.txt',await r.text(),'text/plain;charset=utf-8')}catch(e){batchMessage(e.message,true)}};
 let batchComparisonRows=[],batchCompareBusy=false;
+let batchRelativeRows=[],batchRelativeRef='',batchRelativeSorted=false;
+const batchRelativeSelected=new Set();
+const researchEnergyUnits={'Eh':1,'eV':27.211386245988,'kcal/mol':627.5094740631,'kJ/mol':2625.4996394799};
+function comparableEnergy(a,metric){
+ return a.Status==='Completed'&&a.Normal&&a.SCFConverged&&Number.isFinite(a[metric]);
+}
+function relativeEnergy(a,b,metric){
+ if(!a.MolecularFormula||!b.MolecularFormula||a.MolecularFormula!==b.MolecularFormula||
+    !a.Multiplicity||a.Multiplicity!==b.Multiplicity||a.Charge!==b.Charge)return '조성 또는 전자 상태 확인 필요';
+ if(!a.Settings||a.Settings!==b.Settings)return '계산 설정 불일치';
+ if(['Gibbs','Enthalpy'].includes(metric)&&(!a.Temperature||a.Temperature!==b.Temperature))return '온도 불일치 또는 누락';
+ if(!comparableEnergy(a,metric)||!comparableEnergy(b,metric))return '값 또는 수렴 근거 없음';
+ return a[metric]-b[metric];
+}
+function renderBatchRelative(){
+ const metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value,factor=researchEnergyUnits[unit];
+ const query=$('batch-relative-search').value.trim().toLowerCase();
+ const ref=batchRelativeRows.find(r=>r.key===batchRelativeRef&&batchRelativeSelected.has(r.key));
+ const rows=batchRelativeRows.filter(row=>row.label.toLowerCase().includes(query));
+ if(batchRelativeSorted)rows.sort((a,b)=>(a.analysis[metric]??Infinity)-(b.analysis[metric]??Infinity));
+ const body=$('batch-relative-body');body.replaceChildren();
+ for(const row of rows){
+  const a=row.analysis,tr=document.createElement('tr'),controls=document.createElement('td');
+  const select=document.createElement('input');select.type='checkbox';select.checked=batchRelativeSelected.has(row.key);
+  select.setAttribute('aria-label',row.label+' 비교 선택');
+  const pick=document.createElement('input');pick.type='radio';pick.name='batch-relative-reference';pick.checked=ref?.key===row.key;pick.disabled=!select.checked;
+  pick.setAttribute('aria-label',row.label+' 기준 지정');
+  select.onchange=()=>{if(select.checked)batchRelativeSelected.add(row.key);else batchRelativeSelected.delete(row.key);renderBatchRelative();};
+  pick.onchange=()=>{batchRelativeRef=row.key;renderBatchRelative();};
+  controls.append(select,pick);tr.append(controls);
+  const delta=select.checked&&ref?relativeEnergy(a,ref.analysis,metric):'—';
+  const values=[row.label+' · '+(a.Filename||'OUT 없음'),a.MolecularFormula&&a.Multiplicity?a.MolecularFormula+' · '+a.Charge+' / '+a.Multiplicity:'Unavailable',
+   comparableEnergy(a,metric)?(a[metric]*factor).toFixed(6)+' '+unit:'Unavailable',
+   typeof delta==='number'?(delta*factor).toFixed(6)+' '+unit:delta];
+  for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}
+  body.append(tr);
+ }
+}
+$('batch-relative-search').oninput=renderBatchRelative;
+$('batch-relative-metric').onchange=renderBatchRelative;
+$('batch-relative-unit').onchange=renderBatchRelative;
+$('batch-relative-sort').onclick=()=>{batchRelativeSorted=!batchRelativeSorted;renderBatchRelative();};
 function batchAbsent(analysis){return ['Failed','Not calculated'].includes(analysis.Status)?analysis.Status:'Unavailable';}
 function batchNumeric(value,analysis){return typeof value==='number'&&Number.isFinite(value)?String(value):batchAbsent(analysis);}
 function batchVertical(analysis,kind){const root=(analysis.Roots||[]).find(v=>v.Root===1&&[kind,kind==='singlet'?'s':'t'].includes(String(v.Kind).toLowerCase()));if(!root||typeof root.EV!=='number'||!Number.isFinite(root.EV))return batchAbsent(analysis);return (root.EV*23.060548867).toFixed(2)+' kcal/mol ('+root.EV+' eV)';}
@@ -2117,7 +2169,7 @@ async function batchCompare(){
  if(batchCompareBusy)return false;batchCompareBusy=true;$('batch-compare-refresh').disabled=true;
  try{
   const indexes=['batch-atom-a','batch-atom-b'].map(id=>{const n=Number($(id).value);if(!Number.isSafeInteger(n)||n<0)throw Error('ORCA atom index는 0 이상의 정수여야 합니다.');return n;});
-  const queue=await desktopAPI('queue'),rows=[];
+  const queue=await desktopAPI('queue'),rows=[],relative=[];
   $('batch-comparison-status').textContent='저장된 results.json을 읽고 있습니다.';
   for(const j of queue.jobs||[]){
    let results;
@@ -2125,9 +2177,11 @@ async function batchCompare(){
    catch(e){results={Stages:(j.request?.stages||[{name:'Workflow'}]).map(stage=>({Stage:stage,Analysis:{Status:j.state==='Failed'?'Failed':['Pending'].includes(j.state)?'Not calculated':'Unavailable'}}))};}
    for(const entry of results.Stages||[]){
     const a=entry.Analysis||{},stage=entry.Stage||{},missing=batchAbsent(a);
+    relative.push({key:JSON.stringify([j.id,stage.input||relative.length]),label:(j.label||j.id)+' / '+(stage.name||stage.input||'Workflow'),analysis:a});
     rows.push([j.label||j.request?.label||j.id,stage.name||stage.input||'Unavailable',a.Status||'Unavailable',a.Method||missing,a.Geometry||stage.source||missing,batchNumeric(a.Electronic,a),batchVertical(a,'singlet'),batchVertical(a,'triplet'),batchAtomSpin(a,indexes[0]),batchAtomSpin(a,indexes[1])]);
    }
   }
+  batchRelativeRows=relative;renderBatchRelative();
   batchComparisonRows=rows;const body=$('batch-comparison-body');body.replaceChildren();
   for(const row of rows){const tr=document.createElement('tr'),values=[row[0]+' / '+row[1],row[2],row[3]+' / '+row[4],...row.slice(5)];for(const text of values){const td=document.createElement('td');td.textContent=text;tr.append(td)}body.append(tr)}
   if(!rows.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=8;td.textContent='Not calculated · Queue에 등록된 계산이 없습니다.';tr.append(td);body.append(tr)}
