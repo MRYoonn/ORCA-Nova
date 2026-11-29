@@ -38,6 +38,7 @@ type QueueEntry struct {
 	ReviewedInput bool `json:"reviewedInput,omitempty"`
 	WaitReason string `json:"waitReason,omitempty"`
 	Job     *Job       `json:"job"`
+	PreviousAttempts []Job `json:"previousAttempts,omitempty"`
 	ETA     etaView    `json:"eta"`
 	worker  *App
 	cancel  context.CancelFunc
@@ -143,15 +144,20 @@ func newJobQueue(a *App, path string) *JobQueue {
 			return q
 		}
 		q.Paused = true // No automatic calculation on application restart.
+		recovered := false
 		for _, e := range q.Jobs {
 			if e.State == "Running" {
+				recovered = true
 				e.State = "Interrupted"
 				if e.Job != nil {
 					e.Job.State = "interrupted"
+					e.Job.RecoveredAt = time.Now().UTC().Format(time.RFC3339)
+					e.Job.Finished = e.Job.RecoveredAt
 					e.Job.Message = "프로그램이 종료되어 중단됐습니다. 완료 단계는 보존됩니다."
 				}
 			}
 		}
+		if recovered { _ = q.saveLocked() }
 	} else if !os.IsNotExist(err) {
 		q.Error = err.Error()
 	}
@@ -505,11 +511,13 @@ func (q *JobQueue) actionFrom(id, action, from string) (actionErr error) {
 				// Retry in a new folder; copy completed stages and all their artifacts. Never truncate old results.
 				old := e.Job
 				oldState, oldHeld := e.State, e.Held
+				oldAttempts := e.PreviousAttempts
 				defer func() {
 					if actionErr != nil {
 						e.Job = old
 						e.State = oldState
 						e.Held = oldHeld
+						e.PreviousAttempts = oldAttempts
 					}
 				}()
 				// Validate original XYZ and INP files as well: reusing edited
@@ -585,6 +593,7 @@ func (q *JobQueue) actionFrom(id, action, from string) (actionErr error) {
 					}
 				}
 				e.Job.CompletedStages = append([]string(nil), completedPrefix...)
+				e.PreviousAttempts = append(e.PreviousAttempts, *old)
 			}
 			// Failed before creating a working folder: no artifacts to reuse.
 			if e.Job!=nil&&e.Job.Folder=="" {e.Job=nil}

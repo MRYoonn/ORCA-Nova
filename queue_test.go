@@ -28,6 +28,18 @@ func TestMain(m *testing.M) {
 			time.Sleep(30 * time.Millisecond)
 		}
 	}
+	if len(os.Args) > 1 && os.Args[1] == "mock-tree-owner" {
+		exe, _ := os.Executable()
+		cmd := exec.CommandContext(context.Background(), exe, "mock-tree-parent")
+		closeProcess, err := startStageProcess(cmd)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(4)
+		}
+		_ = cmd.Wait()
+		closeProcess()
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "mock-tree-parent" {
 		exe, _ := os.Executable()
 		child := exec.Command(exe, "mock-tree-leaf")
@@ -693,29 +705,25 @@ func TestBatchFourJobsParallelCancelRetryReports(t *testing.T) {
 }
 
 // A real helper process spawns another process, representing ORCA/MPI. This
-// same test runs on Windows (taskkill /T) and Unix (process group kill).
+// same test runs on Windows (private Job Object) and Unix (process group).
 func TestCancellationTerminatesDescendantProcess(t *testing.T) {
 	dir := t.TempDir()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "mock-tree-parent")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "mock-tree-parent")
 	cmd.Env = append(os.Environ(), "ORCA_NOVA_TREE_DIR="+dir)
-	configureProcess(cmd)
-	if err = cmd.Start(); err != nil {
+	closeProcess, err := startStageProcess(cmd)
+	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		killTree(cmd.Process.Pid)
+		closeProcess()
 		_ = cmd.Process.Kill()
-		if b, e := os.ReadFile(filepath.Join(dir, "leaf.pid")); e == nil {
-			if pid, e := strconv.Atoi(string(b)); e == nil {
-				if p, e := os.FindProcess(pid); e == nil {
-					_ = p.Kill()
-				}
-			}
-		}
+
 	}()
 	heartbeat := filepath.Join(dir, "heartbeat")
 	deadline := time.Now().Add(5 * time.Second)
@@ -728,9 +736,9 @@ func TestCancellationTerminatesDescendantProcess(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	killTree(cmd.Process.Pid)
-	_ = cmd.Process.Kill()
+	cancel()
 	_ = cmd.Wait()
+	closeProcess()
 	time.Sleep(100 * time.Millisecond)
 	before, err := os.ReadFile(heartbeat)
 	if err != nil {
@@ -898,4 +906,19 @@ func TestResultDirectoryValidation(t *testing.T){
   if _,err:=resultDirectory(bad);err==nil{t.Fatal("accepted invalid result directory",bad)}
   if err:=revealFolder(bad);err==nil{t.Fatal("invalid folder launch accepted",bad)}
  }
+}
+
+func TestQueueProfileRejectsConcurrentOwners(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.lock")
+	unlock, err := acquireQueueLock(path)
+	if err != nil { t.Fatal(err) }
+	if duplicate, err := acquireQueueLock(path); err == nil {
+		duplicate()
+		unlock()
+		t.Fatal("two owners acquired the same Queue profile")
+	}
+	unlock()
+	unlock, err = acquireQueueLock(path)
+	if err != nil { t.Fatal(err) }
+	unlock()
 }

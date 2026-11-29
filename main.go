@@ -69,6 +69,8 @@ type Job struct {
 	LastLog         string   `json:"lastLog,omitempty"`
 	ReportFile      string   `json:"reportFile,omitempty"`
 	CompletedStages []string `json:"completedStages,omitempty"`
+	LastProcessID   int      `json:"lastProcessID,omitempty"`
+	RecoveredAt     string   `json:"recoveredAt,omitempty"`
 	stageStarted    time.Time
 	stageKey        string
 	stageKeys       []string
@@ -81,7 +83,6 @@ type App struct {
 	cfg      Config
 	job      *Job
 	cancel   context.CancelFunc
-	process  *os.Process
 	token    string
 	updates  *updater
 	cfgPath  string
@@ -379,13 +380,9 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Lock()
 		can := a.cancel
-		p := a.process
 		a.mu.Unlock()
 		if can != nil {
 			can()
-		}
-		if p != nil {
-			killTree(p.Pid)
 		}
 		respond(w, 200, map[string]bool{"ok": true})
 	case "/api/report":
@@ -616,7 +613,6 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	a.job = job
 	a.cancel = cancel
-	a.process = nil
 	a.mu.Unlock()
 	respond(w, 200, map[string]interface{}{"ok": true, "folder": folder, "allocation":allocation})
 	go a.runJob(ctx, cfg.ORCAExe, req, job)
@@ -664,7 +660,6 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 		path, reportErr := writeAnalysisReports(j.Folder, req, verifiedStages)
 		a.updateJob(j, func(j *Job) {
 			if a.job == j {
-				a.process = nil
 				a.cancel = nil
 			}
 			if succeeded {
@@ -753,8 +748,6 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 		}
 		cmd := exec.CommandContext(ctx, orcaExe, stage.Input)
 		cmd.Dir = j.Folder
-		configureProcess(cmd)
-		cmd.Cancel = func() error { killTree(cmd.Process.Pid); return cmd.Process.Kill() }
 		cmd.WaitDelay = 5 * time.Second
 		cmd.Stdout = out
 		cmd.Stderr = out
@@ -765,7 +758,8 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			if err!=nil {out.Close();a.failure(j,err.Error(),outPath);return}
 			cmd.Stderr=io.MultiWriter(out,errLog)
 		}
-		if err := cmd.Start(); err != nil {
+		closeProcess, err := startStageProcess(cmd)
+		if err != nil {
 			out.Close()
 			if errLog!=nil {errLog.Close()}
 			if ctx.Err() != nil {
@@ -779,15 +773,11 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			a.failure(j, "ORCA 실행 시작 실패: "+err.Error(), outPath)
 			return
 		}
-		a.mu.Lock()
-		a.process = cmd.Process
-		a.mu.Unlock()
+		a.updateJob(j, func(j *Job) { j.LastProcessID = cmd.Process.Pid })
 		err = cmd.Wait()
+		closeProcess()
 		out.Close()
 		if errLog!=nil {errLog.Close()}
-		a.mu.Lock()
-		a.process = nil
-		a.mu.Unlock()
 		if ctx.Err() != nil {
 			a.updateJob(j, func(j *Job) {
 				j.State = "interrupted"
@@ -921,6 +911,17 @@ func main() {
 		if err:=runHATCommand(os.Args[2]);err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
 		return
 	}
+	profile := filepath.Dir(configPath())
+	if err := os.MkdirAll(profile, 0700); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	unlock, err := acquireQueueLock(filepath.Join(profile, "queue.lock"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ORCA Nova Queue 프로필을 열 수 없습니다:", err)
+		os.Exit(1)
+	}
+	defer unlock()
 	a := newApp()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
