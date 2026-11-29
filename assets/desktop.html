@@ -1437,6 +1437,20 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
   <button class="btn small ghost" type="button" id="batch-ent-check">T₁ 비교</button></div>
   <pre class="batch-status" id="batch-ent-result" role="status"></pre>
  </details>
+ <details><summary>Photoredox · Excited-state 전위 환산</summary>
+  <div class="batch-controls"><label>Ground Eox, V <input class="control" type="number" step="any" id="redox-ox"></label>
+   <label>Ground Ered, V <input class="control" type="number" step="any" id="redox-red"></label>
+   <label>E₀₀, eV <input class="control" type="number" step="any" min="0" id="redox-e00"></label>
+  </div>
+  <div class="batch-controls"><label>Solvent <input class="control" id="redox-solvent"></label>
+   <label>공통 기준 전극 <input class="control" id="redox-reference" placeholder="SCE, Fc⁺/Fc, SHE"></label>
+   <label>전위 출처 <input class="control" id="redox-ground-source"></label>
+   <label>E₀₀ 출처·방법 <input class="control" id="redox-source" placeholder="실험 0–0 또는 계산 방법"></label>
+   <button class="btn small ghost" type="button" id="redox-check">환산</button>
+  </div>
+  <p class="batch-note">같은 용매와 기준 전극의 1전자 전위를 입력하세요. 두 전위 중 하나만 입력해도 됩니다.</p>
+  <pre id="redox-result" class="batch-status" role="status"></pre>
+ </details>
  <details><summary>PCET · BDFE 추정 및 Proton Transfer</summary>
   <div class="batch-controls">
    <label>pKa(X–H) <input class="control" type="number" step="any" id="pcet-pka"></label>
@@ -2357,6 +2371,23 @@ $('batch-ent-check').onclick=()=>{
    'ΔG와 속도 또는 메커니즘 판단에는 별도 열역학 및 실험 검토가 필요합니다.';
  }catch(e){output.textContent=e.message;}
 };
+function excitedRedox(oxidation,reduction,e00){
+ if(!Number.isFinite(e00)||e00<=0||(!Number.isFinite(oxidation)&&!Number.isFinite(reduction)))throw Error('양의 E₀₀와 하나 이상의 바닥 상태 전위가 필요합니다.');
+ return {ox:Number.isFinite(oxidation)?oxidation-e00:null,red:Number.isFinite(reduction)?reduction+e00:null};
+}
+$('redox-check').onclick=()=>{
+ const out=$('redox-result'),read=id=>$(id).value.trim()===''?NaN:Number($(id).value);
+ try{
+  const [solvent,reference,groundSource,source]=['redox-solvent','redox-reference','redox-ground-source','redox-source'].map(id=>$(id).value.trim());
+  if(!solvent||!reference||!groundSource||!source)throw Error('용매, 기준 전극, 전위와 E₀₀의 출처를 입력하세요.');
+  const r=excitedRedox(read('redox-ox'),read('redox-red'),read('redox-e00'));
+  out.textContent=[r.ox===null?'':'Eox* = Eox − E₀₀/e = '+r.ox.toFixed(3)+' V',
+   r.red===null?'':'Ered* = Ered + E₀₀/e = '+r.red.toFixed(3)+' V',
+   solvent+' · vs '+reference+' · 1전자 근사',
+   '바닥 상태 전위 출처 · '+groundSource,'E₀₀ '+read('redox-e00')+' eV · '+source].filter(Boolean).join('\n');
+ }catch(e){out.textContent=e.message;}
+};
+for(const id of ['redox-ox','redox-red','redox-e00','redox-solvent','redox-reference','redox-ground-source','redox-source'])$(id).oninput=()=>{$('redox-result').textContent='';};
 function pcetEstimate({pka,base,e,constant,temperature}){
  if(![pka,e,constant,temperature].every(Number.isFinite)||temperature<=0)throw Error('유효한 pKa, E°, C_G 및 온도를 입력하세요.');
  const logRT=Math.log(10)*0.00198720425864083*temperature;
