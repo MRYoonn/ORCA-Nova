@@ -43,3 +43,10 @@
 - The final preview uses the server's normalized, resource-planned INP files. Submission consumes the approval for that exact request. The scheduler waits if memory falls and verifies each saved INP before starting the process.
 - Edited inputs remain fixed unless the molecule enables Auto PAL/MaxCore. Auto rewrites the two numeric settings and preserves the rest of the file. Dynamic dispatch allocation remains available to existing callers that use the earlier submission API.
 - Local Go Test/Vet, Chromium, browser + authenticated backend and Windows amd64 cross-build passed. Queue regression checks the exact bytes read by a mock ORCA child. Real licensed ORCA was unavailable in the cloud test environment.
+
+## v1.11.1 candidate work
+
+- Based on v1.11.0 Stable, which contains `e64328d`.
+- Phase 1 increment adds Batch editor tools, staged input and producer-output integrity, and draft flush on normal close. Phase 2 increment adds source-line OUT diagnostics to the parser and failure reports.
+- Licensed workstation minimum acceptance uses W2 with an installed ORCA 6.0.1 or 6.1.x. After running both stages, use `tests/windows-orca6-smoke-check.ps1 -OrcaExe <absolute-exe> -JobFolder <result-folder> -RequireBothStates -RequireFrequency`. Then compare an approved Batch INP to the saved execution INP and check the real OUT. For Triplet GBW/CUBE acceptance, use `tests/Windows-Triplet-RealORCA-Acceptance.ps1`. Repeat separately per engine version.
+- Pending work includes Queue mass actions, generated Hessian and arbitrary external input provenance, scientifically guided recovery workflows, and Phases 3–8.

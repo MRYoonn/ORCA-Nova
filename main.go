@@ -647,7 +647,7 @@ func tail(path string, limit int) string {
 	return string(b)
 }
 func (a *App) failure(j *Job, msg string, outputPath string) {
-	analysis := "ORCA Nova failure report\n" + time.Now().Format(time.RFC3339) + "\n" + msg + "\n\nLast output:\n" + tail(outputPath, 14000) + "\n"
+	analysis := "ORCA Nova failure report\n" + time.Now().Format(time.RFC3339) + "\n" + msg + formatDiagnoses(diagnosesFromFile(outputPath)) + "\n\nLast output:\n" + tail(outputPath, 14000) + "\n"
 	_ = os.WriteFile(filepath.Join(j.Folder, "FAILURE_ANALYSIS.txt"), []byte(analysis), 0644)
 	a.updateJob(j, func(j *Job) { j.State = "failed"; j.Message = msg; j.Finished = time.Now().Format(time.RFC3339) })
 }

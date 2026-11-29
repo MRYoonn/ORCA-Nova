@@ -76,6 +76,7 @@ type FrontierOrbital struct {
 	FoundL bool
 }
 type OrcaAnalysis struct {
+	Diagnostics []outputDiagnosis `json:",omitempty"`
 	Filename                  string
 	Found                     bool
 	Normal                    bool
@@ -162,8 +163,9 @@ func ParseOrcaOutput(input io.Reader, filename string, inp string) (OrcaAnalysis
 	var absorptionRows = map[int][2]float64{}
 	atomRows := map[string][]AtomicPopulation{}
 	var orbRows [][2]float64
-	for scanner.Scan() {
+	for lineNumber:=1; scanner.Scan(); lineNumber++ {
 		line := scanner.Text()
+		a.Diagnostics=addOutputDiagnoses(a.Diagnostics,line,lineNumber)
 		u := strings.ToUpper(strings.TrimSpace(line))
 		if strings.Contains(u, "ORCA TERMINATED NORMALLY") {
 			a.Normal = true
@@ -447,6 +449,7 @@ func formatAnalysis(a OrcaAnalysis, stage Stage) string {
 	fmt.Fprintf(&b, "ORCA Nova — 계산 결과 해석 (자동 추출)\n%s\n\n", strings.Repeat("=", 48))
 	fmt.Fprintf(&b, "단계: %s\n파일: %s\nORCA 정상 종료 문구: %t\nGeometry Optimization 수렴: %t\n", stage.Name, a.Filename, a.Normal, a.Optimized)
 	fmt.Fprintf(&b, "Status: %s\nGeometry source: %s\nSCF convergence: %t\n", a.Status, a.Geometry, a.SCFConverged)
+	b.WriteString(formatDiagnoses(a.Diagnostics))
 	if a.FinalXYZ != "" {
 		fmt.Fprintf(&b, "Final XYZ: %s\n", a.FinalXYZ)
 	}
