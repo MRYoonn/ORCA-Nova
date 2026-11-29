@@ -67,9 +67,12 @@ func preflight(req RunRequest) PreflightReport {
  files:=map[string]string{}
  for _,f:=range req.Files{
   ext:=strings.ToLower(filepath.Ext(f.Name));key:=strings.ToLower(f.Name)
-  if !safeName(f.Name)||(ext!=".xyz"&&ext!=".inp"){bad("잘못된 파일 이름: "+f.Name);continue}
+  if !safeName(f.Name)||(ext!=".xyz"&&ext!=".inp"&&!referenceFileExtension(ext)){bad("잘못된 파일 이름: "+f.Name);continue}
   if _,ok:=files[key];ok{bad("중복 파일: "+f.Name)}
-  if len(f.Content)>4<<20{bad("파일 크기 4MB 초과: "+f.Name)}
+  if len(f.bytes())>4<<20{bad("파일 크기 4MB 초과: "+f.Name)}
+  if f.Data!=nil&&(!referenceFileExtension(ext)||len(f.Data)==0||f.Content!=""){bad("지원하지 않는 바이너리 입력: "+f.Name)}
+  if ext==".gbw"&&len(f.Data)==0{bad("GBW는 원본 바이너리로 등록하세요: "+f.Name)}
+  if referenceFileExtension(ext)&&len(f.bytes())==0{bad("빈 참조 파일: "+f.Name)}
   files[key]=f.Content
  }
  type geometry struct{atoms,electrons int}
@@ -82,6 +85,7 @@ func preflight(req RunRequest) PreflightReport {
  }
  if err:=validateHATRequest(req,files);err!=nil{bad(err.Error())}
  earlier:=map[string]Stage{}
+ artifacts:=map[string]bool{}
  for i,st:=range req.Stages {
   prefix:=fmt.Sprintf("%d단계 (%s): ",i+1,st.Name)
   out:=PreflightStage{Name:st.Name,Input:st.Input,Source:st.Source}
@@ -93,6 +97,20 @@ func preflight(req RunRequest) PreflightReport {
   matched:=false
   if hasInput {
    k:=keywordLine(inp)
+   refs,err:=stageReferences(inp)
+   if err!=nil{bad(prefix+err.Error())}
+   if req.Triplet!=nil&&len(refs)>0&&!tripAllowInternalMORead(req,st,inp){bad(prefix+"Triplet은 승인된 내부 GBW만 사용할 수 있습니다")}
+   for _,name:=range refs{
+    key:=strings.ToLower(name)
+    if _,uploaded:=files[key];!uploaded&&(!artifacts[key]||(req.Triplet==nil&&strings.HasSuffix(key,".gbw"))){bad(prefix+"등록되거나 선행 단계에서 생성되는 참조가 아닙니다: "+name)}
+   }
+   stem:=strings.ToLower(stageStem(st.Input))
+   for name:=range files{
+    if name==stem+".gbw"||name==stem+".hess"||stageCube(name,stem){bad(prefix+"참조 파일이 ORCA 산출물과 충돌합니다: "+name)}
+   }
+   artifacts[stem+".gbw"]=true
+   if k["freq"]||k["anfreq"]||k["numfreq"]{artifacts[stem+".hess"]=true}
+   if generated:=stageGeometry(st);generated!=""{artifacts[strings.ToLower(generated)]=true}
    if k["m062x"]&&!k["defgrid3"]&&st.HAT!="" {
     r.Warnings=append(r.Warnings,prefix+"M062X는 적분 격자에 민감합니다. DEFGRID3를 검토하세요.")
    }

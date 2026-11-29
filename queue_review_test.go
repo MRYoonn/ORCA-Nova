@@ -117,3 +117,33 @@ func TestReviewedInputDiskChangeFailsBeforeLaunch(t *testing.T) {
 		t.Fatal("ORCA run began despite input mismatch")
 	}
 }
+
+func TestReviewedEngineMutationStopsBeforeLaunch(t *testing.T) {
+	req := resourceTestRequest("engine integrity")
+	folder := t.TempDir()
+	for _, file := range req.Files {
+		if err := os.WriteFile(filepath.Join(folder, file.Name), file.bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine := filepath.Join(folder, "orca-test.exe")
+	if err := os.WriteFile(engine, []byte("mock version one"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	approved, err := identifyEngine(engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(engine, []byte("mock version two"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	job := &Job{Folder: folder, State: "running"}
+	app := &App{reviewedEngine: approved}
+	app.runJob(context.Background(), engine, req, job)
+	if job.State != "failed" || !strings.Contains(job.Message, "ORCA 실행 파일이 변경") {
+		t.Fatal(job)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "first.out")); !os.IsNotExist(err) {
+		t.Fatal("unreviewed executable was allowed to start")
+	}
+}

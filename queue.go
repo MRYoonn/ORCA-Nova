@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/csv"
@@ -36,6 +37,7 @@ type QueueEntry struct {
 	AutoResources bool `json:"autoResources,omitempty"`
 	AutoEligible bool `json:"autoEligible,omitempty"`
 	ReviewedInput bool `json:"reviewedInput,omitempty"`
+	Engine reviewedEngine `json:"engine,omitzero"`
 	WaitReason string `json:"waitReason,omitempty"`
 	Job     *Job       `json:"job"`
 	PreviousAttempts []Job `json:"previousAttempts,omitempty"`
@@ -87,8 +89,17 @@ func resources(req RunRequest) (cpu, ram int, err error) {
 			}
 		}
 		inp := files[s.Input]
-		if regexp.MustCompile(`(?im)^\s*(?:%\s*(?:base|moinp|compound)|\$new_job)|\bMOREAD\b`).MatchString(inp) && !tripAllowInternalMORead(req,s,inp) {
-			return 0, 0, fmt.Errorf("%s: Queue는 외부 MORead/%%moinp 입력을 거부합니다. 승인된 Triplet STEP2→STEP3 내부 GBW만 허용합니다", s.Input)
+		refs, err := stageReferences(inp)
+		if err != nil { return 0, 0, fmt.Errorf("%s: %w", s.Input, err) }
+		for _, name := range refs {
+			if !strings.EqualFold(filepath.Ext(name), ".gbw") { continue }
+			if req.Triplet!=nil {
+				if !tripAllowInternalMORead(req,s,inp) { return 0, 0, fmt.Errorf("%s: Triplet 내부 GBW 참조가 다릅니다", s.Input) }
+				continue
+			}
+			approved := false
+			for _, file := range req.Files { if strings.EqualFold(file.Name,name)&&len(file.Data)>0 { approved = true; break } }
+			if !approved { return 0,0,fmt.Errorf("%s: GBW를 참조 파일로 등록하세요: %s",s.Input,name) }
 		}
 		if len(xyzHeader.FindAllStringSubmatch(inp, -1)) != 1 {
 			return 0, 0, fmt.Errorf("%s: Queue는 * xyzfile 입력 한 개가 필요합니다", s.Input)
@@ -281,7 +292,7 @@ func (q *JobQueue) dispatchLocked() {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		e.cancel = cancel
-		worker := &App{history: q.app.history, job: e.Job}
+		worker := &App{history: q.app.history, job: e.Job, reviewedEngine: e.Engine}
 		e.worker = worker
 		e.State = "Running"
 		e.Job.State = "running"
@@ -340,7 +351,7 @@ func (q *JobQueue) prepareLocked(e *QueueEntry, cfg Config) error {
 		return err
 	}
 	for _, f := range e.Request.Files {
-		if err = os.WriteFile(filepath.Join(folder, f.Name), []byte(f.Content), 0600); err != nil {
+		if err = os.WriteFile(filepath.Join(folder, f.Name), f.bytes(), 0600); err != nil {
 			return err
 		}
 	}
@@ -524,7 +535,7 @@ func (q *JobQueue) actionFrom(id, action, from string) (actionErr error) {
 				// geometries would invalidate the completed stages on retry.
 				for _, f := range e.Request.Files {
 					b, err := os.ReadFile(filepath.Join(old.Folder, f.Name))
-					if err != nil || string(b) != f.Content {
+					if err != nil || !bytes.Equal(b, f.bytes()) {
 						return fmt.Errorf("원본 XYZ/INP가 변경됐습니다. 수정된 계산은 새 Job으로 등록하세요: %s", f.Name)
 					}
 				}
@@ -745,11 +756,19 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 		previewing:=x.Review&&r.URL.Path=="/api/queue/preflight"
 		submitting:=x.Review&&r.URL.Path=="/api/queue"
 		if previewing {q.review=nil}
+		var engine reviewedEngine
+		var engineError error
+		if x.Review {
+			q.app.mu.Lock()
+			path := q.app.cfg.ORCAExe
+			q.app.mu.Unlock()
+			engine, engineError = identifyEngine(path)
+		}
 		var digest [32]byte
 		if x.Review {digest=x.fingerprint()}
 		if submitting {
 			review:=q.review
-			if review==nil||x.Approval!=review.Token||digest!=review.Digest||
+			if review==nil||engineError!=nil||review.Engine!=engine||x.Approval!=review.Token||digest!=review.Digest||
 				review.Active!=active||(active&&review.QueueLimits!=q.Limits) {
 				fail(w,409,"Batch 설정 또는 Queue 상태가 변경됐습니다. 최종 INP를 다시 검토하세요.")
 				return
@@ -812,14 +831,19 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 			reports = append(reports, p)
 			automatic := x.Auto != nil && x.Auto.Eligible[i]
 			allocations=append(allocations,allocationView{Label:req.Label,CPU:cpu,RAMMB:ram,Automatic:automatic})
-			entries = append(entries, &QueueEntry{ID: queueID(), Label: req.Label, State: "Pending", Request: req, CPU: cpu, RAMMB: ram, AutoResources: x.Auto != nil, AutoEligible: automatic, ReviewedInput: submitting})
+			entries = append(entries, &QueueEntry{ID: queueID(), Label: req.Label, State: "Pending", Request: req, CPU: cpu, RAMMB: ram, AutoResources: x.Auto != nil, AutoEligible: automatic, ReviewedInput: submitting, Engine: engine})
 		}
 		if r.URL.Path == "/api/queue/preflight" {
 			result:=map[string]interface{}{"ok": valid, "reports": reports, "limits":x.Limits, "allocations":allocations}
 			if previewing {
 				result["preview"]=queuePreview(x.Jobs)
+				if engineError != nil {
+					valid = false
+					result["ok"] = false
+					result["engineError"] = engineError.Error()
+				} else { result["engine"] = engine }
 				if valid {
-					q.review=&queueReview{Token:queueID(),Digest:digest,Jobs:x.Jobs,Limits:x.Limits,Active:active,QueueLimits:q.Limits}
+					q.review=&queueReview{Token:queueID(),Digest:digest,Jobs:x.Jobs,Limits:x.Limits,Active:active,QueueLimits:q.Limits,Engine:engine}
 					result["approval"]=q.review.Token
 				}
 			}

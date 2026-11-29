@@ -1322,6 +1322,11 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
     <label>Multiplicity <input class="control" id="batch-editor-mult" type="number" min="1" step="1"></label>
    </div>
    <label class="batch-auto-edit"><input type="checkbox" id="batch-editor-auto"> 이 분자의 편집 INP에 Auto PAL/MaxCore 적용</label>
+   <details><summary>이 Job의 참조 파일</summary>
+    <label>GBW / Hessian / CUBE <input id="batch-reference-files" type="file" accept=".gbw,.hess,.cube" multiple></label>
+    <p class="batch-note">등록한 참조는 Job 폴더로 복사합니다. INP에는 파일명만 사용하세요. 최종 승인 화면에서 SHA-256을 확인할 수 있습니다.</p>
+    <div id="batch-reference-list"></div>
+   </details>
    <div class="batch-controls">
     <button class="btn small ghost" id="batch-undo" type="button">실행 취소</button>
     <button class="btn small ghost" id="batch-redo" type="button">다시 실행</button>
@@ -1348,6 +1353,7 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 <dialog id="batch-review-dialog" class="batch-review-dialog" aria-labelledby="batch-review-title">
  <h3 id="batch-review-title"></h3>
  <p class="batch-note" id="batch-review-summary"></p>
+ <details id="batch-review-references" hidden><summary>원본 및 참조 파일 SHA-256</summary><pre class="batch-status" id="batch-review-digests"></pre></details>
  <pre class="batch-status" id="batch-review-warnings" hidden></pre>
  <label for="batch-review-stage">분자 / 단계</label>
  <select class="control" id="batch-review-stage"></select>
@@ -1633,8 +1639,44 @@ function batchRenderEditor(){
  stages.replaceChildren(...m.request.stages.map((st,i)=>new Option((i+1)+' · '+st.name,st.input)));
  if(!batchInput(m,m.stageName))m.stageName=stages.options[0]?.value;
  stages.value=m.stageName;
+ batchRenderReferences(m);
  batchRenderStage();
 }
+const batchReferenceExt=/\.(gbw|hess|cube)$/i;
+function batchRenderReferences(m){
+ const list=$('batch-reference-list');list.replaceChildren();
+ for(const f of m.request.files.filter(file=>batchReferenceExt.test(file.name))){
+  const row=document.createElement('div'),remove=document.createElement('button');
+  remove.type='button';remove.className='btn small ghost';remove.textContent='제거';remove.setAttribute('aria-label',f.name+' 제거');
+  remove.onclick=()=>{
+   if(batchRequestBusy||batchImporting)return;
+   m.request.files=m.request.files.filter(file=>file!==f);
+   batchRenderReferences(m);batchSaveDraft();
+  };
+  row.append(document.createTextNode(f.name+' '),remove);list.append(row);
+ }
+}
+$('batch-reference-files').onchange=async e=>{
+ const input=e.currentTarget,m=batchEditing,files=[...input.files];input.value='';
+ if(!files.length||!m||batchRequestBusy||batchImporting)return;
+ batchImporting=true;
+ try{
+  const names=new Set(m.request.files.map(f=>f.name.toLowerCase())),attachments=[];
+  for(const file of files){
+   const key=file.name.toLowerCase();
+   if(!batchReferenceExt.test(key)||!desktopSafe(file.name)||!file.size||file.size>4*1024*1024||names.has(key))throw Error(file.name+' · 파일 이름, 크기 또는 중복 여부를 확인하세요.');
+   names.add(key);
+   const data=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error(file.name+'을 읽을 수 없습니다.'));reader.readAsDataURL(file);
+   });
+   attachments.push({name:file.name,content:'',data});
+  }
+  if(!batchMolecules.includes(m))return;
+  m.request.files.push(...attachments);m.custom=true;
+  batchRenderMolecules();batchSaveDraft();
+ }catch(error){batchMessage(error.message,true);}
+ finally{batchImporting=false;batchUpdateSelection();}
+};
 function batchRenderStage(){
  const m=batchEditing,f=batchInput(m,m.stageName),expected=batchReference(m,m.stageName)||f.content;
  $('batch-editor').value=f.content;batchPaintInput();batchHistoryButtons();
@@ -1888,10 +1930,13 @@ function batchCheckLines(result){
 }
 const batchReviewDialog=$('batch-review-dialog');
 function batchReview(options){
- const {title,summary,warnings,rows,compare,confirmLabel}=options;
+ const {title,summary,warnings,rows,compare,confirmLabel,digests=[]}=options;
  if(!rows.length)throw Error('검토할 INP가 없습니다.');
  $('batch-review-title').textContent=title;
  $('batch-review-summary').textContent=summary;
+ $('batch-review-references').hidden=!digests.length;
+ $('batch-review-references').open=false;
+ $('batch-review-digests').textContent=digests.join('\n');
  $('batch-review-warnings').textContent=warnings.join('\n');
  $('batch-review-warnings').hidden=!warnings.length;
  $('batch-review-before-pane').hidden=!compare;
@@ -2043,6 +2088,7 @@ async function batchSubmit(start){
  if(batchRequestBusy||batchImporting||batchReviewDialog.open)return;
  batchRequestBusy=true;$('batch-start').disabled=true;$('batch-check').disabled=true;batchUpdateSelection();
  try{
+  if(start)await desktopConfig();
   const payload=structuredClone(batchPayload()), fingerprint=JSON.stringify(payload);
   const molecules=batchMolecules.filter(m=>m.included);
   const result=await desktopAPI('queue/preflight',payload);
@@ -2050,13 +2096,15 @@ async function batchSubmit(start){
   if(!start)return;
   if(!Array.isArray(result.preview))throw Error('백엔드에서 최종 INP를 받지 못했습니다.');
   const {rows,warnings}=batchPreviewRows(result.preview,molecules);
+  const digests=result.preview.flatMap(job=>(job.references||[]).map(f=>job.label+' · '+f.name+' · '+f.sha256));
+  if(result.engine)digests.unshift('ORCA · '+result.engine.path+' · '+result.engine.sha256);
+  if(result.engineError)warnings.push(result.engineError);
   for(const report of result.reports||[])warnings.push(...(report.errors||[]),...(report.warnings||[]));
   const canRun=result.ok&&result.approval;
   const confirmed=await batchReview({title:'실행 직전 최종 INP',summary:batchAllocationLines(result)||payload.jobs.length+'개 Job',
-   warnings,rows,compare:molecules.some(m=>!!m.recoveryOriginal),confirmLabel:canRun?(warnings.length?'차이를 확인하고 실행':'승인한 INP로 실행'):null});
+   warnings,rows,digests,compare:molecules.some(m=>!!m.recoveryOriginal),confirmLabel:canRun?(warnings.length?'차이를 확인하고 실행':'승인한 INP로 실행'):null});
   if(!confirmed||!canRun)return;
   if(JSON.stringify(batchPayload())!==fingerprint)throw Error('Batch 초안 또는 예산이 변경됐습니다. 최종 INP를 다시 확인하세요.');
-  await desktopConfig();
   const applied=await desktopAPI('queue',{...payload,approval:result.approval});
   batchMessage(payload.jobs.length+'개 Job을 Queue에 등록했습니다.'+(batchAllocationLines(applied)?'\n'+batchAllocationLines(applied):''));await batchPoll();
  }catch(e){batchMessage(e.message,true)}

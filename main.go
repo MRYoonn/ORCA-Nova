@@ -34,7 +34,13 @@ type Config struct {
 type JobFile struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
+	Data    []byte `json:"data,omitempty"`
 }
+func (f JobFile) bytes() []byte {
+	if f.Data != nil { return f.Data }
+	return []byte(f.Content)
+}
+
 type Stage struct {
 	Name   string `json:"name"`
 	Input  string `json:"input"`
@@ -79,6 +85,7 @@ type App struct {
 	updating bool
 	queue    *JobQueue
 	onChange func()
+	reviewedEngine reviewedEngine
 	mu       sync.Mutex
 	cfg      Config
 	job      *Job
@@ -531,11 +538,11 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for _, f := range req.Files {
 		ext := strings.ToLower(filepath.Ext(f.Name))
-		if !safeName(f.Name) || !(ext == ".inp" || ext == ".xyz") {
+		if !safeName(f.Name) || !(ext == ".inp" || ext == ".xyz" || referenceFileExtension(ext)) {
 			fail(w, 400, "파일명이 안전하지 않아요: "+f.Name)
 			return
 		}
-		if seen[strings.ToLower(f.Name)] || len(f.Content) > 4<<20 {
+		if seen[strings.ToLower(f.Name)] || len(f.bytes()) > 4<<20 {
 			fail(w, 400, "중복 파일 또는 파일 크기 초과: "+f.Name)
 			return
 		}
@@ -591,7 +598,7 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range req.Files {
-		if err := os.WriteFile(filepath.Join(folder, f.Name), []byte(f.Content), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(folder, f.Name), f.bytes(), 0644); err != nil {
 			fail(w, 500, "파일 저장 실패: "+err.Error())
 			return
 		}
@@ -724,6 +731,13 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 				j.Finished = time.Now().Format(time.RFC3339)
 			})
 			return
+		}
+		if a.reviewedEngine.Path != "" {
+			current, err := identifyEngine(orcaExe)
+			if err != nil || current != a.reviewedEngine {
+				a.failure(j, "승인 이후 ORCA 실행 파일이 변경됐습니다. 새 Batch에서 다시 검토하세요.", "")
+				return
+			}
 		}
 		outName := strings.TrimSuffix(stage.Input, filepath.Ext(stage.Input)) + ".out"
 		outPath := filepath.Join(j.Folder, outName)
