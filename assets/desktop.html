@@ -1401,6 +1401,11 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
  <div class="batch-table-wrap"><table class="batch-table"><thead><tr><th>선택 / 기준</th><th>계산 / 원본 OUT</th><th>조성 · 상태</th><th>절대 에너지</th><th>기준 대비</th><th>반응 계수</th></tr></thead><tbody id="batch-relative-body"></tbody></table></div>
  <div class="batch-controls"><button class="btn small ghost" id="batch-reaction-run" type="button">반응 에너지 계산</button><span class="batch-note">선택한 결과에 반응물은 음수, 생성물은 양수 계수를 입력하세요.</span></div>
  <pre id="batch-reaction-result" class="batch-status" role="status"></pre>
+ <details><summary>Energy Transfer · Vertical T₁</summary>
+  <div class="batch-controls"><label>Donor <select class="control" id="batch-ent-donor"></select></label><label>Acceptor <select class="control" id="batch-ent-acceptor"></select></label>
+  <button class="btn small ghost" type="button" id="batch-ent-check">T₁ 비교</button></div>
+  <pre class="batch-status" id="batch-ent-result" role="status"></pre>
+ </details>
 </details>
 
 </details>
@@ -2157,7 +2162,41 @@ $('batch-reaction-run').onclick=()=>{
    '\n전자 상태의 결합 및 반응 경로는 별도 확인이 필요합니다. 표준상태·저주파 보정값은 적용하지 않습니다.';
  }catch(e){output.textContent=e.message;}
 };
+function verticalTransferEstimate(donor,acceptor){
+ if(!donor.Settings||donor.Settings!==acceptor.Settings)throw Error('같은 계산 설정의 Vertical T₁ 출력이 필요합니다.');
+ const energy=a=>{
+  if(a.Status!=='Completed'||!a.Normal||!a.SCFConverged||a.Multiplicity!==1||a.Charge!==0)throw Error('수렴이 확인된 중성 Singlet 기준 상태의 출력이 필요합니다.');
+  const roots=(a.Roots||[]).filter(r=>r.Root===1&&['t','triplet'].includes(String(r.Kind).toLowerCase()));
+  if(roots.length!==1||!Number.isFinite(roots[0].EV)||roots[0].EV<=0)throw Error('명시적인 Vertical T₁ 에너지를 확인할 수 없습니다.');
+  return roots[0].EV;
+ };
+ const donorEV=energy(donor),acceptorEV=energy(acceptor);
+ return {donorEV,acceptorEV,differenceEV:acceptorEV-donorEV};
+}
+function populateTransferSelectors(){
+ for(const id of ['batch-ent-donor','batch-ent-acceptor']){
+  const select=$(id),old=select.value;
+  select.replaceChildren(new Option('결과 선택',''),...batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key)).map(r=>new Option(r.label,r.key)));
+  if([...select.options].some(o=>o.value===old))select.value=old;
+ }
+ $('batch-ent-result').textContent='';
+}
+$('batch-ent-donor').onchange=$('batch-ent-acceptor').onchange=()=>{$('batch-ent-result').textContent='';};
+$('batch-ent-check').onclick=()=>{
+ const output=$('batch-ent-result');
+ const donor=batchRelativeRows.find(r=>r.key===$('batch-ent-donor').value),acceptor=batchRelativeRows.find(r=>r.key===$('batch-ent-acceptor').value);
+ try{
+  if(!donor||!acceptor||donor===acceptor)throw Error('Donor와 Acceptor에 서로 다른 결과를 선택하세요.');
+  const r=verticalTransferEstimate(donor.analysis,acceptor.analysis),deltaKcal=r.differenceEV*researchEnergyUnits['kcal/mol']/researchEnergyUnits.eV;
+  output.textContent='Vertical T₁ (TD-DFT, root 1)\n'+
+   donor.label+' · '+donor.analysis.Filename+' · '+r.donorEV.toFixed(4)+' eV\n'+
+   acceptor.label+' · '+acceptor.analysis.Filename+' · '+r.acceptorEV.toFixed(4)+' eV\n'+
+   'ΔE(추정) = E(T₁, Acceptor) − E(T₁, Donor) = '+r.differenceEV.toFixed(4)+' eV / '+deltaKcal.toFixed(3)+' kcal/mol\n'+
+   'ΔG와 속도 또는 메커니즘 판단에는 별도 열역학 및 실험 검토가 필요합니다.';
+ }catch(e){output.textContent=e.message;}
+};
 function renderBatchRelative(){
+ populateTransferSelectors();
  $('batch-reaction-result').textContent='';
  const metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value,factor=researchEnergyUnits[unit];
  const query=$('batch-relative-search').value.trim().toLowerCase();

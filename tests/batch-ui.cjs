@@ -73,6 +73,13 @@ const fs=require('fs'),assert=require('assert');
  });
  assert(Math.abs(reactionCheck.delta+0.02)<1e-10);
  assert(reactionCheck.message.includes('보존되지 않습니다'));
+ const ent=await page.evaluate(()=>{
+  const a={Status:'Completed',Normal:true,SCFConverged:true,Settings:'same',Charge:0,Multiplicity:1,Roots:[{Root:1,Kind:'T',EV:2.8}]};
+  const b={...a,Roots:[{Root:1,Kind:'triplet',EV:2.2}]};
+  let rejected=false;try{verticalTransferEstimate(a,{...b,Roots:[]})}catch(e){rejected=true}
+  return {...verticalTransferEstimate(a,b),rejected};
+ });
+ assert(Math.abs(ent.differenceEV+0.6)<1e-10&&ent.rejected);
  await page.locator('#batch-atom-a').fill('999');await page.locator('#batch-compare-refresh').click();await page.waitForFunction(()=>batchComparisonRows[0][8]==='Unavailable');
  await page.evaluate(()=>batchPoll());assert((await page.locator('#batch-queue-info').innerText()).includes('약 2분 ~ 약 5분'));
  assert((await page.locator('#batch-queue-info').innerText()).includes('예약 0/4 CPU, 0/8192 MB RAM'));
