@@ -94,33 +94,43 @@ namespace ORCANovaUI {
             Shown += async (_, __) => await OpenView();
         }
         private async Task OpenView() {
+            var smokePath = Environment.GetEnvironmentVariable("ORCA_NOVA_TEST_MODE") == "1"
+                ? Environment.GetEnvironmentVariable("ORCA_NOVA_WEBVIEW_SMOKE") : null;
             try {
                 await web.EnsureCoreWebView2Async(null);
                 web.CoreWebView2.WindowCloseRequested += (_, __) => Close();
                 web.CoreWebView2.Settings.AreDevToolsEnabled = false;
-                var smokePath = Environment.GetEnvironmentVariable("ORCA_NOVA_WEBVIEW_SMOKE");
-                if (Environment.GetEnvironmentVariable("ORCA_NOVA_TEST_MODE") == "1" &&
-                    !String.IsNullOrWhiteSpace(smokePath)) {
+                if (!String.IsNullOrWhiteSpace(smokePath)) {
                     web.NavigationCompleted += async (_, args) => {
-                        if (!args.IsSuccess) return;
-                        try {
-                            var ready = await web.CoreWebView2.ExecuteScriptAsync(
-                                "!!document.getElementById('batch-editor') && typeof batchPrepareClose==='function'");
-                            if (ready == "true") {
-                                File.WriteAllText(smokePath, "PASS");
-                                closingAllowed = true;
-                                Close();
+                        var result = "FAIL navigation: " + args.WebErrorStatus;
+                        if (args.IsSuccess) {
+                            try {
+                                var ready = await web.CoreWebView2.ExecuteScriptAsync(
+                                    "!!document.getElementById('batch-editor') && typeof batchPrepareClose==='function'");
+                                result = ready == "true" ? "PASS" : "FAIL: Batch editor script unavailable";
+                            } catch (Exception ex) {
+                                result = "FAIL script: " + ex.Message;
                             }
-                        } catch (Exception ex) {
-                            File.WriteAllText(smokePath, "FAIL: " + ex.Message);
                         }
+                        FinishSmoke(smokePath, result);
                     };
                 }
                 web.Source = new Uri(localUrl);
             } catch(Exception ex) {
+                if (!String.IsNullOrWhiteSpace(smokePath)) {
+                    FinishSmoke(smokePath, "FAIL initialization: " + ex.Message);
+                    return;
+                }
                 MessageBox.Show("WebView2 초기화 오류: " + ex.Message + "\nMicrosoft Edge WebView2 Runtime 설치가 필요할 수 있어요.", "ORCA Nova");
                 closingAllowed=true;Close();
             }
+        }
+        private void FinishSmoke(string path, string result) {
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, result);
+            File.Move(temp, path);
+            closingAllowed = true;
+            Close();
         }
         protected override async void OnFormClosing(FormClosingEventArgs e) {
             if(closingAllowed) { base.OnFormClosing(e);return; }

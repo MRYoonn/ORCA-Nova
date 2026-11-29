@@ -144,12 +144,15 @@ end
     Start-Sleep -Milliseconds 250
     if($ui.HasExited){break}
    }
-   if(-not(Test-Path -LiteralPath $marker)){throw "Native WebView2 did not render the Batch editor"}
+   if(-not(Test-Path -LiteralPath $marker)){
+    if($ui.HasExited){throw ("Native WebView2 exited before its result (exit code: "+$ui.ExitCode+")")}
+    throw "Native WebView2 timed out before rendering the Batch editor"
+   }
    $result=(Get-Content -LiteralPath $marker -Raw).Trim()
    if($result -ne "PASS"){throw "Native WebView2 smoke failed: $result"}
    $report["native_webview_verified"]=$true
   }finally{
-   if($null -ne $ui -and -not $ui.HasExited){& taskkill.exe /PID $ui.Id /T /F 2>$null | Out-Null}
+   if($null -ne $ui -and -not $ui.WaitForExit(2000)){& taskkill.exe /PID $ui.Id /T /F 2>$null | Out-Null}
    [Environment]::SetEnvironmentVariable("ORCA_NOVA_WEBVIEW_SMOKE",$oldMarker,"Process")
   }
  }
