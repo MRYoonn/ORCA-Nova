@@ -2575,6 +2575,11 @@ setInterval(batchPoll,2300);batchPoll();
 <div class="viz-note">두 구조를 자동으로 동일 분자라고 추측하지 않습니다. Triplet(UKS) 상태 정체성과 TS의 IRC 확인은 별도 검증 사항입니다. Multi-molecule 반응의 합산 에너지는 지원하지 않습니다.</div>
 </details>
 <div class="viz-controls"><button class="btn small" id="viz-csv">CSV</button><button class="btn small" id="viz-svg">SVG</button><button class="btn small" id="viz-png">PNG</button></div><div id="viz-message" class="viz-note" role="status">실제 결과 파일을 선택하세요. 데이터가 없으면 그래프를 생성하지 않습니다.</div>
+<details id="viz-hat" hidden>
+ <summary>D9 반응 Gibbs 프로파일</summary>
+ <div class="viz-note" id="viz-hat-note"></div><div id="viz-hat-profile" class="viz-view"></div>
+ <button class="btn small ghost" type="button" id="viz-hat-svg">프로파일 SVG 저장</button>
+</details>
 <div id="viz-summary" class="viz-view"></div><div id="viz-graph" class="viz-view" hidden></div><div id="viz-table" class="viz-view" hidden></div><pre id="viz-raw" class="viz-view" hidden></pre><pre id="viz-point" class="viz-note"></pre>
 <div class="viz-note">ORCA atom index는 0부터 시작합니다. 화학적 위치 C5/C6와의 연결은 직접 확인하세요. Spin Population만으로 친핵성·선택성을 판단할 수 없습니다. Vertical TD-DFT Root와 UKS Triplet Optimization은 다릅니다. Adiabatic 값이나 상태 교차·EnT·메커니즘을 추정하지 않습니다.</div>
 </section>
@@ -2592,7 +2597,46 @@ function vizCoordinateLabel(s){
  if(m)return m[1].toUpperCase()==='B'?'Bond Distance (Å)':m[1].toUpperCase()==='A'?'Bond Angle (degrees)':'Dihedral Angle (degrees)';
  return 'Scan Coordinate (unit unverified)';
 }
-function vizSetModel(d){visualizationModel=d;visualizationModel.profile=null;const el=$('viz-source');el.replaceChildren();for(const [i,s]of(d.sources||[]).entries()){const o=document.createElement('option');o.value=i;o.textContent=s.name;el.append(o)}
+function renderHATProfile(hat){
+ const panel=$('viz-hat'),note=$('viz-hat-note'),graph=$('viz-hat-profile');
+ panel.hidden=!hat;graph.replaceChildren();$('viz-hat-svg').disabled=true;
+ if(!hat)return;
+ const order=['reactant','ts','product'],stages=order.map(role=>(hat.Stages||[]).find(stage=>stage.Role===role));
+ if(hat.Unavailable||stages.some(stage=>!Number.isFinite(stage?.GibbsEh))||
+    ![hat.TemperatureK,hat.TSImaginaryCm1,hat.ForwardKcalMol,hat.ReverseKcalMol,hat.ReactionKcalMol].every(Number.isFinite)){
+  note.textContent='D9 프로파일 근거 부족 · '+(hat.Unavailable||'검증된 3단계 Gibbs 값이 필요합니다.');
+  return;
+ }
+ const values=[0,hat.ForwardKcalMol,hat.ReactionKcalMol];
+ note.textContent='TS 미검증 · '+hat.TemperatureK+' K · 허수 진동수 '+hat.TSImaginaryCm1+' cm⁻¹'+
+  '\nIRC · '+(hat.IRC||'근거 없음')+'\n목표 반응에 대한 진동 모드와 양방향 IRC를 원본 OUT에서 확인하세요.';
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 620 275');svg.setAttribute('role','img');svg.setAttribute('aria-label','D9 Gibbs 에너지 프로파일');
+ const add=(tag,attributes={},text)=>{
+  const node=document.createElementNS(svg.namespaceURI,tag);
+  for(const [k,v] of Object.entries(attributes))node.setAttribute(k,String(v));
+  if(text!==undefined)node.textContent=text;
+  svg.append(node);
+ };
+ add('rect',{width:620,height:275,fill:'#111e2f'});
+ const minimum=Math.min(...values),maximum=Math.max(...values),span=maximum-minimum||1,x=[100,310,520];
+ const y=values.map(e=>173-120*(e-minimum)/span);
+ add('polyline',{points:x.map((v,i)=>v+','+y[i]).join(' '),fill:'none',stroke:'#88c9e8','stroke-width':2,'stroke-dasharray':'6 4'});
+ for(const [i,role] of ['Reactant','TS · 미검증','Product'].entries()){
+  add('line',{x1:x[i]-36,x2:x[i]+36,y1:y[i],y2:y[i],stroke:'#c9e9f5','stroke-width':4});
+  add('text',{x:x[i],y:y[i]-10,fill:'#e3f1fb','text-anchor':'middle'},values[i].toFixed(2));
+  add('text',{x:x[i],y:205,fill:'#e3f1fb','text-anchor':'middle'},role);
+ }
+ add('text',{x:18,y:25,fill:'#e3f1fb'},'G − G(Reactant) · kcal/mol');
+ add('text',{x:18,y:230,fill:'#e3f1fb'},'ΔG '+hat.ReactionKcalMol.toFixed(2)+' · ΔG‡ forward '+hat.ForwardKcalMol.toFixed(2)+' · reverse '+hat.ReverseKcalMol.toFixed(2));
+ add('text',{x:18,y:253,fill:'#ffd0a2'},'TS mode / IRC 검토 필요 · '+hat.TemperatureK+' K');
+ graph.append(svg);$('viz-hat-svg').disabled=false;
+}
+$('viz-hat-svg').onclick=()=>{
+ const svg=$('viz-hat-profile').querySelector('svg');
+ if(svg)download('ORCA_D9_Gibbs.svg',new XMLSerializer().serializeToString(svg),'image/svg+xml');
+};
+function vizSetModel(d){renderHATProfile(d.hat);visualizationModel=d;visualizationModel.profile=null;const el=$('viz-source');el.replaceChildren();for(const [i,s]of(d.sources||[]).entries()){const o=document.createElement('option');o.value=i;o.textContent=s.name;el.append(o)}
  for(const role of ['a','b','c'])void vizLoadRoleFiles(role);
  vizRender()}
 function vizSeries(){

@@ -61,6 +61,14 @@ const fs=require('fs'),assert=require('assert');
   };
  });
  assert(Math.abs(comparisonChecks.delta-0.1)<1e-10);
+ const profile=await page.evaluate(()=>{
+  renderHATProfile({Stages:[{Role:'reactant',GibbsEh:-75},{Role:'ts',GibbsEh:-74.98},{Role:'product',GibbsEh:-75.01}],
+   TemperatureK:298.15,TSImaginaryCm1:-120,ForwardKcalMol:12.55,ReverseKcalMol:18.83,ReactionKcalMol:-6.28,IRC:'Endpoint review pending'});
+  const graph=$('viz-hat-profile').textContent,note=$('viz-hat-note').textContent;
+  renderHATProfile({Unavailable:'Gibbs missing'});
+  return {graph,note,blocked:$('viz-hat-svg').disabled};
+ });
+ assert(profile.graph.includes('12.55')&&profile.note.includes('TS 미검증')&&profile.blocked);
  const selections=await page.evaluate(()=>{
   const first=batchRelativeRows[0];batchRelativeSelected.add(first.key);
   const csv=relativeExport('csv'),md=relativeExport('md');
