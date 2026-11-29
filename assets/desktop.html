@@ -1406,6 +1406,24 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
   <button class="btn small ghost" type="button" id="batch-ent-check">T₁ 비교</button></div>
   <pre class="batch-status" id="batch-ent-result" role="status"></pre>
  </details>
+ <details><summary>PCET · BDFE 추정 및 Proton Transfer</summary>
+  <div class="batch-controls">
+   <label>pKa(X–H) <input class="control" type="number" step="any" id="pcet-pka"></label>
+   <label>pKa(BH⁺) <input class="control" type="number" step="any" id="pcet-base"></label>
+   <label>E°(X•/X⁻), V <input class="control" type="number" step="any" id="pcet-e"></label>
+   <label>C<sub>G</sub>, kcal/mol <input class="control" type="number" step="any" id="pcet-c"></label>
+   <label>Temperature, K <input class="control" type="number" step="any" min="1" id="pcet-temp"></label>
+  </div>
+  <div class="batch-controls">
+   <label>Solvent <input class="control" id="pcet-solvent"></label>
+   <label>기준 전극 <input class="control" id="pcet-reference"></label>
+   <label>pKa, E° 및 C<sub>G</sub> 출처 <input class="control" id="pcet-source"></label>
+   <button class="btn small ghost" id="pcet-calculate" type="button">계산</button>
+  </div>
+  <small class="batch-note">위 값의 용매, 온도 및 기준 전극을 동일하게 맞추세요. PT 계산은 pKa(BH⁺)가 있는 경우 표시됩니다.</small>
+  <pre class="batch-status" id="pcet-result" role="status"></pre>
+ </details>
+
 </details>
 
 </details>
@@ -2195,6 +2213,25 @@ $('batch-ent-check').onclick=()=>{
    'ΔG와 속도 또는 메커니즘 판단에는 별도 열역학 및 실험 검토가 필요합니다.';
  }catch(e){output.textContent=e.message;}
 };
+function pcetEstimate({pka,base,e,constant,temperature}){
+ if(![pka,e,constant,temperature].every(Number.isFinite)||temperature<=0)throw Error('유효한 pKa, E°, C_G 및 온도를 입력하세요.');
+ const logRT=Math.log(10)*0.00198720425864083*temperature;
+ return {bdfe:logRT*pka+23.060548867*e+constant,pt:Number.isFinite(base)?logRT*(pka-base):null};
+}
+$('pcet-calculate').onclick=()=>{
+ const output=$('pcet-result');
+ const read=id=>$(id).value.trim()===''?NaN:Number($(id).value);
+ const solvent=$('pcet-solvent').value.trim(),electrode=$('pcet-reference').value.trim(),source=$('pcet-source').value.trim();
+ try{
+  if(!solvent||!electrode||!source)throw Error('용매, 기준 전극 및 값의 출처를 입력하세요.');
+  const temperature=read('pcet-temp'),constant=read('pcet-c'),r=pcetEstimate({pka:read('pcet-pka'),base:read('pcet-base'),e:read('pcet-e'),constant,temperature});
+  output.textContent='BDFE(X–H) = ln(10)RT·pKa + F·E°(X•/X⁻) + C_G = '+r.bdfe.toFixed(3)+' kcal/mol\n'+
+   (r.pt==null?'':'ΔG(PT, X–H + B → X⁻ + BH⁺) = ln(10)RT·[pKa(X–H) − pKa(BH⁺)] = '+r.pt.toFixed(3)+' kcal/mol\n')+
+   solvent+' · '+temperature+' K · '+electrode+' · C_G '+constant+' kcal/mol\n출처 · '+source+
+   '\n열역학 추정값입니다. 활성화 장벽과 메커니즘에는 별도 검증이 필요합니다.';
+ }catch(e){output.textContent=e.message;}
+};
+for(const id of ['pcet-pka','pcet-base','pcet-e','pcet-c','pcet-temp','pcet-solvent','pcet-reference','pcet-source'])$(id).oninput=()=>{$('pcet-result').textContent='';};
 function renderBatchRelative(){
  populateTransferSelectors();
  $('batch-reaction-result').textContent='';

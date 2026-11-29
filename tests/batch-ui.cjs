@@ -80,6 +80,8 @@ const fs=require('fs'),assert=require('assert');
   return {...verticalTransferEstimate(a,b),rejected};
  });
  assert(Math.abs(ent.differenceEV+0.6)<1e-10&&ent.rejected);
+ const pcet=await page.evaluate(()=>pcetEstimate({pka:10,base:12,e:0,constant:50,temperature:298.15}));
+ assert(Math.abs(pcet.bdfe-63.64247)<0.001&&Math.abs(pcet.pt+2.72849)<0.001);
  await page.locator('#batch-atom-a').fill('999');await page.locator('#batch-compare-refresh').click();await page.waitForFunction(()=>batchComparisonRows[0][8]==='Unavailable');
  await page.evaluate(()=>batchPoll());assert((await page.locator('#batch-queue-info').innerText()).includes('약 2분 ~ 약 5분'));
  assert((await page.locator('#batch-queue-info').innerText()).includes('예약 0/4 CPU, 0/8192 MB RAM'));
