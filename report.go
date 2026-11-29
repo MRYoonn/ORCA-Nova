@@ -77,6 +77,7 @@ type FrontierOrbital struct {
 }
 type OrcaAnalysis struct {
 	Diagnostics []outputDiagnosis `json:",omitempty"`
+	EngineVersion string `json:",omitempty"`
 	MolecularFormula string `json:",omitempty"`
 	Filename                  string
 	Found                     bool
@@ -155,6 +156,7 @@ func ParseOrcaOutput(input io.Reader, filename string, inp string) (OrcaAnalysis
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 4096), 4*1024*1024)
 	var thermo []string
+	var spinEvidence,frequencyEvidence outputDiagnosis
 	section := ""
 	orbitalSection := false
 	seenFreq := false
@@ -167,6 +169,9 @@ func ParseOrcaOutput(input io.Reader, filename string, inp string) (OrcaAnalysis
 	for lineNumber:=1; scanner.Scan(); lineNumber++ {
 		line := scanner.Text()
 		a.Diagnostics=addOutputDiagnoses(a.Diagnostics,line,lineNumber)
+		if a.EngineVersion=="" {
+			if version:=orcaProgramVersion.FindStringSubmatch(line);len(version)>1 {a.EngineVersion=version[1]}
+		}
 		u := strings.ToUpper(strings.TrimSpace(line))
 		if strings.Contains(u, "ORCA TERMINATED NORMALLY") {
 			a.Normal = true
@@ -220,6 +225,7 @@ func ParseOrcaOutput(input io.Reader, filename string, inp string) (OrcaAnalysis
 		}
 		if v := matchedNumber(s2Rx, line); v != nil && !strings.HasPrefix(u, "STATE") {
 			a.S2 = v
+			spinEvidence=outputDiagnosis{"spin-review",lineNumber,strings.TrimSpace(line),"Multiplicity의 S(S+1)과 비교하고 전자 상태를 검토하세요."}
 		}
 		if len(thermo) < 200000 && (strings.Contains(u, "ENTHALPY") || strings.Contains(u, "GIBBS") || strings.Contains(u, "ZERO POINT") || strings.Contains(u, "ENTROPY") || strings.Contains(u, "TEMPERATURE") || strings.Contains(u, "THERMAL CORRECTION")) {
 			thermo = append(thermo, line)
@@ -265,6 +271,7 @@ func ParseOrcaOutput(input io.Reader, filename string, inp string) (OrcaAnalysis
 			seenFreq = true
 			section = "frequency"
 			a.Frequencies = nil
+			frequencyEvidence=outputDiagnosis{"frequency-review",lineNumber,strings.TrimSpace(line),"허수 모드 개수와 방향을 확인하세요."}
 			continue
 		}
 		if strings.Contains(u, "ORBITAL ENERGIES") {
@@ -293,6 +300,7 @@ func ParseOrcaOutput(input io.Reader, filename string, inp string) (OrcaAnalysis
 			if m := freqRx.FindStringSubmatch(line); len(m) > 2 {
 				if n, e := number(m[2]); e == nil {
 					a.Frequencies = append(a.Frequencies, n)
+					if n < -0.1 {frequencyEvidence.Line=lineNumber;frequencyEvidence.Evidence=strings.TrimSpace(line)}
 				}
 			}
 		}
@@ -413,15 +421,17 @@ func ParseOrcaOutput(input io.Reader, filename string, inp string) (OrcaAnalysis
 		spin := float64(a.Multiplicity-1) / 2
 		ideal := spin * (spin + 1)
 		if math.Abs(*a.S2-ideal) > 0.1 {
+			a.Diagnostics=append(a.Diagnostics,spinEvidence)
 			a.Warnings = append(a.Warnings, fmt.Sprintf("Spin Contamination 가능성: <S²>=%.4f, Multiplicity 기준 S(S+1)=%.4f. 0.1 초과 차이는 검토용 기준이며 판정은 별도 확인하세요.", *a.S2, ideal))
 		}
 	}
 	if a.ImaginaryCount != nil {
 		expected := 0
-		if regexp.MustCompile(`(?i)\bOptTS\b`).MatchString(inp) {
+		if keywords:=keywordLine(inp); keywords["optts"]||keywords["neb-ts"] {
 			expected = 1
 		}
 		if *a.ImaginaryCount != expected {
+			a.Diagnostics=append(a.Diagnostics,frequencyEvidence)
 			a.Warnings = append(a.Warnings, fmt.Sprintf("Frequency 검토: Imaginary Frequency %d개, %s 기대값 %d개. 진동 모드와 구조를 확인하세요.", *a.ImaginaryCount, map[bool]string{true: "Transition State", false: "Minimum"}[expected == 1], expected))
 		}
 	}
@@ -450,6 +460,7 @@ func formatAnalysis(a OrcaAnalysis, stage Stage) string {
 	fmt.Fprintf(&b, "ORCA Nova — 계산 결과 해석 (자동 추출)\n%s\n\n", strings.Repeat("=", 48))
 	fmt.Fprintf(&b, "단계: %s\n파일: %s\nORCA 정상 종료 문구: %t\nGeometry Optimization 수렴: %t\n", stage.Name, a.Filename, a.Normal, a.Optimized)
 	fmt.Fprintf(&b, "Status: %s\nGeometry source: %s\nSCF convergence: %t\n", a.Status, a.Geometry, a.SCFConverged)
+	if a.EngineVersion!="" {fmt.Fprintf(&b,"ORCA version: %s\n",a.EngineVersion)}
 	b.WriteString(formatDiagnoses(a.Diagnostics))
 	if a.FinalXYZ != "" {
 		fmt.Fprintf(&b, "Final XYZ: %s\n", a.FinalXYZ)

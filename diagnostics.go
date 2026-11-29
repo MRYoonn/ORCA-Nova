@@ -15,6 +15,8 @@ type outputDiagnosis struct {
 	Review   string
 }
 
+var orcaProgramVersion = regexp.MustCompile(`(?i)^\s*Program Version\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b`)
+
 var diagnosisRules = []struct {
 	code   string
 	match  *regexp.Regexp
@@ -27,7 +29,8 @@ var diagnosisRules = []struct {
 	{"td-dft", regexp.MustCompile(`(?i)((TD-DFT|TDDFT|CIS|ROOT).{0,60}(failed|not converged|out of range|does not exist))`), "NRoots, IRoot, spin 상태 및 root 추적 기록을 확인하세요."},
 	{"memory", regexp.MustCompile(`(?i)(OUT OF MEMORY|INSUFFICIENT MEMORY|FAILED TO ALLOCATE|CANNOT ALLOCATE MEMORY)`), "가용 RAM과 동시 실행 수, PAL 및 MaxCore를 검토하세요."},
 	{"mpi", regexp.MustCompile(`(?i)(MPI_ABORT|MPI_INIT.*(FAIL|ERROR)|mpiexec.*(not found|failed|unable)|not enough slots)`), "ORCA 버전에 맞는 MPI 설치와 실행 경로, 슬롯 수를 확인하세요."},
-	{"reference", regexp.MustCompile(`(?i)((cannot|could not|failed to) open.*\.(xyz|gbw|hess)|\.(xyz|gbw|hess).*not found)`), "참조 파일의 이름과 검증된 선행 단계 산출물을 확인하세요."},
+	{"reference", regexp.MustCompile(`(?i)((cannot|could not|failed to) open.*\.xyz|\.xyz.*not found)`), "참조 파일의 이름과 검증된 선행 단계 산출물을 확인하세요."},
+	{"hessian-gbw", regexp.MustCompile(`(?i)((cannot|could not|failed to) (open|read).*\.(gbw|hess)|\.(gbw|hess).*(not found|incompatible)|invalid (gbw|hessian))`), "같은 계산에서 검증된 Hessian/GBW와 ORCA 버전을 확인하세요."},
 	{"neb-irc", regexp.MustCompile(`(?i)((NEB-TS|IRC).{0,80}(failed|not converged|did not converge))`), "수렴한 TS 구조와 목표 imaginary mode, 양방향 IRC 연결을 확인하세요."},
 }
 

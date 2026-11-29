@@ -18,3 +18,11 @@ func TestOutputDiagnosisKeepsEvidenceAndIndependentConvergence(t *testing.T) {
 		t.Fatal(note)
 	}
 }
+
+func TestDiagnosticEvidenceForSpinAndImaginaryFrequency(t *testing.T) {
+	raw := "Program Version 6.1.1\nExpectation value of <S**2> : 0.5000\nVIBRATIONAL FREQUENCIES\n 1: -123.4 cm**-1\n"
+	a, err := ParseOrcaOutput(strings.NewReader(raw), "mode.out", "! PBE0 Opt Freq\n* xyzfile 0 1 molecule.xyz\n")
+	if err != nil || a.EngineVersion != "6.1.1" || len(a.Diagnostics) != 2 || a.Diagnostics[0].Line != 2 || a.Diagnostics[1].Line != 4 {
+		t.Fatalf("%+v %v", a.Diagnostics, err)
+	}
+}

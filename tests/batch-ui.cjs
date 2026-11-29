@@ -9,6 +9,7 @@ const fs=require('fs'),assert=require('assert');
  if(u.pathname==='/api/queue/export'&&u.searchParams.get('format')==='txt'){txtRequests++;return route.fulfill({contentType:'text/plain',body:'ORCA Nova | Batch Research Summary\n'})}
  if(u.pathname==='/api/queue'&&route.request().method()==='POST'){submitted=route.request().postDataJSON();return route.fulfill({json:{ok:true}})}
  if(u.pathname==='/api/queue')return route.fulfill({json:{jobs:queueFixture|| (compareMode?[{id:'j1',label:'Test molecule',state:'Completed',request:{stages:[{name:'S0 Opt',input:'first.inp',source:'mol1.xyz',opt:true}]}}]:[]),paused:false,limits:{concurrency:2,cpu:4,ramMB:8192},batchEta:'약 2분 ~ 약 5분'}});
+ if(u.pathname==='/api/queue/diagnosis')return route.fulfill({contentType:'text/plain',body:'SCF convergence failure · OUT 42행'});
  if(u.pathname==='/api/queue/results')return route.fulfill({json:{Stages:[{Stage:{name:'S0 Opt',source:'mol1.xyz'},Analysis:{Status:'Completed',Method:'PBE0 def2-SVP',Geometry:'mol1.xyz',Electronic:-100.123,Roots:[{Kind:'S',Root:1,EV:3.14},{Kind:'T',Root:1,EV:2.71}],Populations:{Mulliken:[{Index:4,Element:'C',Spin:0.125},{Index:5,Element:'N',Spin:-0.25}]}}},{Stage:{name:'Unrun stage',source:'first.xyz'},Analysis:{Status:'Not calculated'}}]}});
  if(u.pathname==='/api/queue/preflight'){
   const payload=route.request().postDataJSON();
@@ -169,7 +170,7 @@ const fs=require('fs'),assert=require('assert');
  assert(await page.locator('#batch-manual-options').isVisible());
  assert(!(await page.evaluate(()=>batchPayload())).auto);
   // Live queue filtering and explicit append selection are independent of source registration.
- queueFixture=[{id:'running1',label:'T1 running',state:'Running',cpu:2,ramMB:4000,autoResources:true,autoEligible:true,eta:{elapsedSeconds:125,stageEta:'약 2분 ~ 약 3분',workflowEta:'약 4분 ~ 약 7분',estimateBasis:'유사 계산 기록 3개',optimizationCycle:5}},{id:'pending1',label:'T2 waiting',state:'Pending',waitReason:'가용 물리 RAM 대기'},{id:'done1',label:'SP done',state:'Completed',job:{folder:'/tmp/jobs/SP done'}},{id:'done2',label:'Opt done',state:'Completed',job:{folder:'/tmp/jobs/Opt done'}},{id:'failed1',label:'Opt failed',state:'Failed',request:{stages:[{input:'first.inp',name:'Opt'},{input:'second.inp',name:'SP'}]},job:{completedStages:['first.inp']}}];
+ queueFixture=[{id:'running1',label:'T1 running',state:'Running',cpu:2,ramMB:4000,autoResources:true,autoEligible:true,eta:{elapsedSeconds:125,stageEta:'약 2분 ~ 약 3분',workflowEta:'약 4분 ~ 약 7분',estimateBasis:'유사 계산 기록 3개',optimizationCycle:5}},{id:'pending1',label:'T2 waiting',state:'Pending',waitReason:'가용 물리 RAM 대기'},{id:'done1',label:'SP done',state:'Completed',job:{folder:'/tmp/jobs/SP done'}},{id:'done2',label:'Opt done',state:'Completed',job:{folder:'/tmp/jobs/Opt done'}},{id:'failed1',label:'Opt failed',state:'Failed',request:{files:[{name:'first.inp',content:'! Opt\n%maxcore 100\n* xyzfile 0 1 water.xyz\n'},{name:'second.inp',content:'! SP\n%maxcore 100\n* xyzfile 0 1 first.xyz\n'},{name:'water.xyz',content:xyz}],stages:[{input:'first.inp',name:'Opt',source:'water.xyz',opt:true},{input:'second.inp',name:'SP',source:'first.xyz'}]},job:{completedStages:['first.inp']}}];
  await page.evaluate(()=>batchPoll());
  await page.waitForFunction(()=>document.querySelector('#batch-queue').textContent.includes('가용 물리 RAM 대기'));
  assert(await page.locator('#batch-eta-overview').isVisible());assert.equal(await page.locator('#batch-eta-total').innerText(),'약 2분 ~ 약 5분');
@@ -178,6 +179,10 @@ const fs=require('fs'),assert=require('assert');
  assert((await page.locator('#batch-queue tr').first().innerText()).includes('현재 단계: 약 2분 ~ 약 3분'));
  await page.locator('#queue-search').fill('T2');assert.equal(await page.locator('#batch-queue tr').count(),1);
  await page.locator('#queue-search').fill('');await page.locator('#queue-filter').selectOption('failed');assert((await page.locator('#batch-queue').innerText()).includes('Opt failed'));
+ await page.getByRole('button',{name:'실패 진단',exact:true}).click();
+ await page.waitForFunction(()=>$('queue-diagnosis-text').textContent.includes('OUT 42행'));
+ await page.locator('#queue-diagnosis-copy').click();
+ assert(await page.evaluate(()=>{const draft=batchMolecules.at(-1);return !draft.included&&draft.recoveryOriginal.length===2}));
  await page.getByRole('button',{name:'시작 단계 지정',exact:true}).click();
  assert.equal(await page.locator('#queue-restart-stage').inputValue(),'second.inp');
  await page.locator('#queue-restart-stage').selectOption('first.inp');

@@ -654,7 +654,7 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, map[string]bool{"ok": true})
-	case "/api/queue/report", "/api/queue/results":
+	case "/api/queue/report", "/api/queue/results", "/api/queue/diagnosis":
 		if r.Method != "GET" {
 			fail(w, 405, "Method not allowed")
 			return
@@ -662,11 +662,12 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 		q.mu.Lock()
 		path := ""
 		for _, e := range q.Jobs {
-			if e.ID == r.URL.Query().Get("id") && e.Job != nil {
+			if e.ID == r.URL.Query().Get("id") && e.Job != nil && e.Job.Folder!="" {
 				name := "analysis.txt"
 				if r.URL.Path == "/api/queue/results" {
 					name = "results.json"
 				}
+				if r.URL.Path == "/api/queue/diagnosis" {name="FAILURE_ANALYSIS.txt"}
 				path = filepath.Join(e.Job.Folder, name)
 			}
 		}

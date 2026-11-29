@@ -1390,6 +1390,11 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
  <button id="queue-remove-selected" class="btn small ghost" disabled>선택 종료 기록 삭제</button>
  <button id="queue-retry-failed" class="btn small ghost" disabled>실패 작업 일괄 재시작</button>
 </div>
+<dialog id="queue-diagnosis-dialog" class="batch-review-dialog" aria-labelledby="queue-diagnosis-title">
+ <h3 id="queue-diagnosis-title">실패 진단 및 복구</h3>
+ <pre class="batch-status" id="queue-diagnosis-text" style="max-height:44vh" role="status"></pre>
+ <div class="batch-controls"><button id="queue-diagnosis-close" class="btn ghost" type="button">닫기</button><button id="queue-diagnosis-copy" class="btn primary" type="button">수정용 초안 복제</button></div>
+</dialog>
 <dialog id="queue-restart-dialog" class="batch-review-dialog" aria-labelledby="queue-restart-title">
  <h3 id="queue-restart-title">시작 단계 지정</h3>
  <p class="batch-note">검증된 선행 단계는 새 실행 폴더에 복사됩니다. 원래 결과 폴더는 보존됩니다.</p>
@@ -2007,7 +2012,7 @@ function batchPreviewRows(preview,molecules){
      ?` · Charge / Multiplicity 설정 ${exp[2]} / ${exp[4]} → INP ${act[2]} / ${act[4]}`:'';
     warnings.push(label+' · 프리셋/개별 설정과 최종 INP 다름'+state);
    }
-   rows.push({label,after:final.content});
+   rows.push({label,before:m?.recoveryOriginal?.find(f=>f.name===final.name)?.content??expected,after:final.content});
   }
  });
  return {rows,warnings};
@@ -2026,7 +2031,7 @@ async function batchSubmit(start){
   for(const report of result.reports||[])warnings.push(...(report.errors||[]),...(report.warnings||[]));
   const canRun=result.ok&&result.approval;
   const confirmed=await batchReview({title:'실행 직전 최종 INP',summary:batchAllocationLines(result)||payload.jobs.length+'개 Job',
-   warnings,rows,compare:false,confirmLabel:canRun?(warnings.length?'차이를 확인하고 실행':'승인한 INP로 실행'):null});
+   warnings,rows,compare:molecules.some(m=>!!m.recoveryOriginal),confirmLabel:canRun?(warnings.length?'차이를 확인하고 실행':'승인한 INP로 실행'):null});
   if(!confirmed||!canRun)return;
   if(JSON.stringify(batchPayload())!==fingerprint)throw Error('Batch 초안 또는 예산이 변경됐습니다. 최종 INP를 다시 확인하세요.');
   await desktopConfig();
@@ -2145,6 +2150,38 @@ function openQueueRestart(job){
  dialog.showModal();
 }
 $('queue-restart-close').onclick=()=>$('queue-restart-dialog').close();
+function copyQueueDraft(job,recovery=false){
+ if(batchRequestBusy||batchImporting)throw Error('현재 Batch 입력 처리 완료 후 다시 시도하세요.');
+ if(!job.request?.stages?.length||job.request.hatMapping||job.request.stages.some(stage=>stage.hat))throw Error('이 작업은 전용 Workflow에서 다시 구성하세요.');
+ const req=structuredClone(job.request),first=req.stages[0];
+ delete req.hatRestart;
+ const source=req.files.find(file=>file.name===first.source),input=req.files.find(file=>file.name===first.input);
+ const state=input?.content?.match(batchXYZHeader);
+ if(!source||!state)throw Error('등록된 첫 단계 INP와 XYZ를 확인하세요.');
+ const basis=job.label||job.id;
+ let i=2;
+ while(batchMolecules.some(m=>m.request.label===basis+'_retry'+i))i++;
+ req.label=basis+'_retry'+i;
+ const draft={request:req,name:source.name,xyz:source.content,original:req.label,preset:'복구 초안',presetId:null,
+  charge:Number(state[2]),mult:Number(state[4]),included:false,selected:false,custom:true,autoEdited:false};
+ batchRememberGenerated(draft);
+ if(recovery)draft.recoveryOriginal=structuredClone(draft.reference);
+ batchMolecules.push(draft);batchEditing=draft;batchRenderMolecules();batchSaveDraft();
+ batchMessage('분자 목록에 독립 초안을 만들었습니다. 실행에 포함한 뒤 최종 INP를 검토하세요.');
+}
+async function openQueueDiagnosis(job){
+ const dialog=$('queue-diagnosis-dialog'),out=$('queue-diagnosis-text'),button=$('queue-diagnosis-copy');
+ $('queue-diagnosis-title').textContent=(job.label||job.id)+' · 실패 진단';out.textContent=job.job?.message||'저장된 오류 보고서를 확인합니다.';
+ button.disabled=!job.request?.stages?.length||!!job.request?.hatMapping;
+ button.onclick=()=>{try{copyQueueDraft(job,true);dialog.close();}catch(e){out.textContent=e.message;}};
+ dialog.showModal();
+ const current=button.onclick;
+ try{
+  const response=await fetch('/api/queue/diagnosis?id='+encodeURIComponent(job.id)+'&session='+encodeURIComponent(desktopSession));
+  if(response.ok&&dialog.open&&button.onclick===current)out.textContent=await response.text();
+ }catch(e){if(dialog.open&&button.onclick===current)out.textContent+=(out.textContent?'\n':'')+'오류 보고서 읽기 실패 · '+e.message;}
+}
+$('queue-diagnosis-close').onclick=()=>$('queue-diagnosis-dialog').close();
 function renderQueueRows(jobs,paused){
   const filter=$('queue-filter').value,query=$('queue-search').value.trim().toLowerCase();
   const selected=jobs.filter(j=>(filter==='all'||(filter==='active'&&['Pending','Running'].includes(j.state))||(filter==='completed'&&j.state==='Completed')||(filter==='failed'&&['Failed','Interrupted','Cancelled'].includes(j.state)))&&(!query||[j.label||j.request?.label||j.id,j.project?.name,j.project?.tags,j.project?.note].join(' ').toLowerCase().includes(query)));
@@ -2178,12 +2215,20 @@ function renderQueueRows(jobs,paused){
    if(j.state==='Running')button('중단','cancel');
    if(['Failed','Cancelled','Interrupted'].includes(j.state)){
     button('재시작','retry');
+    if(j.state==='Failed'){
+     const diagnosis=document.createElement('button');diagnosis.type='button';diagnosis.className='btn small ghost';diagnosis.textContent='실패 진단';
+     diagnosis.onclick=()=>openQueueDiagnosis(j);cells[4].append(diagnosis);
+    }
     if(j.request?.stages?.length>1){
      const from=document.createElement('button');from.type='button';from.className='btn small ghost';
      from.textContent='시작 단계 지정';from.onclick=()=>openQueueRestart(j);cells[4].append(from);
     }
    }
    if(['Failed','Cancelled','Interrupted','Completed'].includes(j.state))button('기록 삭제','remove');
+   if(j.request?.stages?.length&&!j.request?.hatMapping){
+    const duplicate=document.createElement('button');duplicate.type='button';duplicate.className='btn small ghost';duplicate.textContent='초안 복제';
+    duplicate.onclick=()=>{try{copyQueueDraft(j);}catch(e){batchMessage(e.message,true);}};cells[4].append(duplicate);
+   }
    if(j.job?.folder){const b=document.createElement('button');b.type='button';b.className='btn small folder-open queue-folder-open';b.textContent='📁 결과 폴더 열기';b.setAttribute('aria-label',(j.label||j.id)+' 결과 폴더 열기');b.title=j.job.folder;b.onclick=()=>openBatchResultFolder(j.id);cells[0].append(b);
     const copy=document.createElement('button');copy.type='button';copy.className='btn small ghost queue-folder-copy';copy.textContent='경로 복사';copy.setAttribute('aria-label',(j.label||j.id)+' 결과 폴더 경로 복사');copy.onclick=()=>copyText(j.job.folder);cells[0].append(copy);
    }
