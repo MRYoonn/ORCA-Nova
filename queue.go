@@ -25,6 +25,7 @@ type QueueLimits struct {
 	RAMMB       int `json:"ramMB"`
 }
 type QueueEntry struct {
+	Project *queueProject `json:"project,omitempty"`
 	ID      string     `json:"id"`
 	Label   string     `json:"label"`
 	State   string     `json:"state"`
@@ -623,6 +624,8 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
     case "/api/queue/resources":
 		if r.Method != "GET" { fail(w,405,"Method not allowed"); return }
 		respond(w,200,q.probeResources())
+	case "/api/queue/project":
+		q.projectRoute(w,r)
 	case "/api/queue/action":
 		if r.Method != "POST" {
 			fail(w, 405, "Method not allowed")
