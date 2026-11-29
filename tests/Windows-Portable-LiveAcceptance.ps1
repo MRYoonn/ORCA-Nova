@@ -17,6 +17,7 @@ $report=[ordered]@{
  schema="orca-nova-windows-live-acceptance-v1"
  date=(Get-Date).ToUniversalTime().ToString("o")
  version_expected=$ExpectedVersion
+ source_commit=$env:GITHUB_SHA
  checksum_verified=$false
  packaged_files_verified=$false
  backend_started=$false

@@ -62,3 +62,9 @@
 
 - Adds native Excel export for selected comparison rows, including numeric energy cells, literal OUT paths and blank cells for missing energy. Verified authenticated download in Chromium and read the resulting workbook with `openpyxl`.
 - Adds duplication of selected Queue jobs into independent excluded Batch drafts. Chromium verifies two selected requests retain both workflow stages and require a separate execution review.
+
+## v1.12.0-rc.3
+
+- The source includes the follow-up Windows smoke changes from `1bf7c52`. Private Windows Job Objects and a per-profile Queue lock cover normal dispatch, explicit cancellation and backend death. Windows CI exercises an owned Mock descendant and an unrelated process. Actual Windows reboot and installed ORCA/MPI remain separate acceptance tasks.
+- Batch review binds the executable and attached files to the approved payload. Verified stage receipts retain producing INP, input/output digests, and timestamp. Existing retry results remain available in per-Queue attempt history.
+- Batch / Queue exposes public Windows installation-test drafts and per-attempt evidence reports. The installed engine path and digest precede execution, and the observed version comes from the OUT banner. Licensed NEB-TS/IRC and GBW/Hessian acceptance remain pending.
