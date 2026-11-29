@@ -4,7 +4,7 @@ import (
  "fmt"
  "regexp"
  "runtime"
- "strings"
+ "strconv"
 )
 
 type resourceSystem struct {
@@ -32,10 +32,17 @@ func systemResources() resourceSystem {
  return s
 }
 
-// Only canonical application-generated resource directives may be rewritten.
-// Imported and edited input files are not eligible for automatic rewriting.
-var autoPALBlock = regexp.MustCompile(`(?im)^%pal[ \t]*\r?\n[ \t]+nprocs[ \t]+[0-9]+[ \t]*\r?\nend[ \t]*\r?$`)
-var autoMaxCoreLine = regexp.MustCompile(`(?im)^%maxcore[ \t]+[0-9]+[ \t]*\r?$`)
+// Change the numeric value only. Blocks with additional PAL settings remain
+// fixed, since changing nprocs could invalidate those settings.
+var autoPALBlock = regexp.MustCompile(`(?im)^[\t ]*%pal(?:[\t ]+|[\t ]*(?:#[^\r\n]*)?\r?\n[\t ]*)nprocs[\t ]+([0-9]+)(?:[\t ]+|[\t ]*(?:#[^\r\n]*)?\r?\n[\t ]*)end[\t ]*(?:#[^\r\n]*)?\r?$`)
+var autoMaxCoreLine = regexp.MustCompile(`(?im)^[\t ]*%maxcore[\t ]+([0-9]+)[\t ]*(?:#[^\r\n]*)?\r?$`)
+
+func rewriteResourceValue(input string, pattern *regexp.Regexp, value int) (string,bool) {
+	matches := pattern.FindAllStringSubmatchIndex(input,2)
+	if len(matches)!=1 {return input,false}
+	a,b:=matches[0][2],matches[0][3]
+	return input[:a]+strconv.Itoa(value)+input[b:],true
+}
 
 func autoRewrite(req RunRequest, cores, maxcore int) (RunRequest, error) {
  if _, _, err := resources(req); err != nil { return req, err }
@@ -47,19 +54,12 @@ func autoRewrite(req RunRequest, cores, maxcore int) (RunRequest, error) {
    f := &updated.Files[i]
    if f.Name != st.Input { continue }
    found = true
-   if len(autoPALBlock.FindAllStringIndex(f.Content,-1)) != 1 || len(autoMaxCoreLine.FindAllStringIndex(f.Content,-1)) != 1 {
-    return req, fmt.Errorf("%s: 자동 배분은 앱에서 생성한 표준 PAL/MaxCore만 지원합니다. Manual 모드를 사용하세요", st.Input)
+   content,palOK:=rewriteResourceValue(f.Content,autoPALBlock,cores)
+   content,memOK:=rewriteResourceValue(content,autoMaxCoreLine,maxcore)
+   if !palOK||!memOK {
+    return req,fmt.Errorf("%s: Auto에는 nprocs만 있는 %%pal과 %%maxcore가 필요합니다. 다른 자원 구문은 Fixed로 실행하세요",st.Input)
    }
-   nl := "\n"
-   if strings.Contains(f.Content,"\r\n") { nl = "\r\n" }
-   f.Content = autoPALBlock.ReplaceAllStringFunc(f.Content,func(v string)string{
-    ending := ""; if strings.HasSuffix(v,"\r") {ending="\r"}
-    return fmt.Sprintf("%%pal%s  nprocs %d%send%s", nl,cores,nl,ending)
-   })
-   f.Content = autoMaxCoreLine.ReplaceAllStringFunc(f.Content,func(v string)string{
-    ending := ""; if strings.HasSuffix(v,"\r") {ending="\r"}
-    return fmt.Sprintf("%%maxcore %d%s",maxcore,ending)
-   })
+   f.Content=content
   }
   if !found {return req, fmt.Errorf("단계 INP를 찾을 수 없습니다: %s",st.Input)}
  }

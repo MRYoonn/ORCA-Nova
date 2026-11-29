@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 import os,sys,time,re,pathlib
-inp=pathlib.Path(sys.argv[1]);text=inp.read_text();time.sleep(.7)
+inp=pathlib.Path(sys.argv[1]);raw=inp.read_bytes();text=raw.decode();inp.with_name(inp.name+'.executed').write_bytes(raw);time.sleep(.7)
 if pathlib.Path.cwd().name.startswith('mol2_') and 'xyzfile 0 3 ' in text and not pathlib.Path('../allow_retry').exists():
  print('SCF NOT CONVERGED');sys.exit(0)
 print('SCF CONVERGED AFTER 10 CYCLES')

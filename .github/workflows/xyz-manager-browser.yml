@@ -1,11 +1,12 @@
 name: XYZ Manager and Batch Browser QA
 on:
   push:
-    branches: ['feat/xyz-manager-batch-ux-*', 'feat/xyz-3d-*', 'feat/batch-presets-*', 'feat/hat-*']
+    branches: ['feat/xyz-manager-batch-ux-*', 'feat/xyz-3d-*', 'feat/batch-presets-*', 'feat/hat-*', 'feat/batch-final-*']
   pull_request:
     paths:
       - 'assets/desktop.html'
       - 'tests/batch-ui.cjs'
+      - 'tests/batch-final-inp-ui.cjs'
       - 'tests/hat-workflow-ui.cjs'
       - 'tests/xyz-3d-ui.cjs'
       - 'tests/batch-presets-summary-ui.cjs'
@@ -34,6 +35,8 @@ jobs:
         run: node tests/scientific-ui-syntax.cjs
       - name: Browser regression — XYZ removal and Multi-XYZ Batch
         run: node tests/batch-ui.cjs
+      - name: Browser regression — Batch draft, bulk settings and final input review
+        run: node tests/batch-final-inp-ui.cjs
       - name: Browser regression — offline XYZ 3D preview
         run: node tests/xyz-3d-ui.cjs
       - name: Browser regression — per-XYZ presets and readable scientific summary

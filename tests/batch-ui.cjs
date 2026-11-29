@@ -10,7 +10,10 @@ const fs=require('fs'),assert=require('assert');
  if(u.pathname==='/api/queue'&&route.request().method()==='POST'){submitted=route.request().postDataJSON();return route.fulfill({json:{ok:true}})}
  if(u.pathname==='/api/queue')return route.fulfill({json:{jobs:queueFixture|| (compareMode?[{id:'j1',label:'Test molecule',state:'Completed',request:{stages:[{name:'S0 Opt',input:'first.inp',source:'mol1.xyz',opt:true}]}}]:[]),paused:false,limits:{concurrency:2,cpu:4,ramMB:8192},batchEta:'약 2분 ~ 약 5분'}});
  if(u.pathname==='/api/queue/results')return route.fulfill({json:{Stages:[{Stage:{name:'S0 Opt',source:'mol1.xyz'},Analysis:{Status:'Completed',Method:'PBE0 def2-SVP',Geometry:'mol1.xyz',Electronic:-100.123,Roots:[{Kind:'S',Root:1,EV:3.14},{Kind:'T',Root:1,EV:2.71}],Populations:{Mulliken:[{Index:4,Element:'C',Spin:0.125},{Index:5,Element:'N',Spin:-0.25}]}}},{Stage:{name:'Unrun stage',source:'first.xyz'},Analysis:{Status:'Not calculated'}}]}});
- if(u.pathname==='/api/queue/preflight')return route.fulfill({json:{ok:true,reports:[]}});
+ if(u.pathname==='/api/queue/preflight'){
+  const payload=route.request().postDataJSON();
+  return route.fulfill({json:{ok:true,reports:[],preview:payload.jobs,approval:'review-fixture'}});
+ }
  if(u.pathname==='/api/status')return route.fulfill({json:{config,job:singleJob,eta:singleETA}});
  if(['/api/reveal','/api/queue/action'].includes(u.pathname)){revealRequests.push({path:u.pathname,body:route.request().postDataJSON()});return revealError?route.fulfill({status:400,json:{error:'결과 폴더를 찾을 수 없습니다'}}):route.fulfill({json:{ok:true}});}
  if(u.pathname==='/api/config'){config=route.request().postDataJSON();return route.fulfill({json:{ok:true}})}
@@ -25,17 +28,19 @@ const fs=require('fs'),assert=require('assert');
  const xyz='3\nwater\nO 0 0 0\nH 0.757 0.586 0\nH -0.757 0.586 0\n';
  await page.locator('#batch-files').setInputFiles([1,2,3,4].map(n=>({name:'mol'+n+'.xyz',mimeType:'text/plain',buffer:Buffer.from(xyz)})));
  await page.waitForFunction(()=>batchMolecules.length===4);
- assert.equal(await page.locator('#batch-molecules tr').count(),4);
+ assert.equal(await page.locator('#batch-molecules .batch-draft-row').count(),4);
  const payload=await page.evaluate(()=>batchPayload());assert.equal(payload.jobs.length,4);for(const [i,r]of payload.jobs.entries()){assert.equal(r.stages.length,2);assert(r.files.some(f=>f.name==='mol'+(i+1)+'.xyz'));assert.equal(r.stages[1].source,r.stages[0].input.replace('.inp','.xyz'));}
  assert.equal(await page.evaluate(()=>loadedXYZ),'');
- await page.locator('#batch-concurrency').fill('2');await page.locator('#batch-start').click();await page.waitForFunction(()=>document.querySelector('#batch-status').textContent.includes('등록했습니다'));assert.equal(submitted.jobs.length,4);assert.equal(submitted.limits.concurrency,2);
+ await page.locator('#batch-concurrency').fill('2');await page.locator('#batch-start').click();await page.locator('#batch-review-confirm').click();await page.waitForFunction(()=>document.querySelector('#batch-status').textContent.includes('등록했습니다'));assert.equal(submitted.jobs.length,4);assert.equal(submitted.limits.concurrency,2);
  // Exclusion/deletion and custom INP editing survive rendering/queue submission.
- await page.locator('#batch-molecules tr').first().locator('input[aria-label="Batch 실행 포함"]').uncheck();assert.equal(await page.evaluate(()=>batchPayload().jobs.length),3);
- await page.locator('#batch-molecules tr').last().getByText('등록 삭제',{exact:true}).click();assert.equal(await page.evaluate(()=>batchMolecules.length),3);
+ await page.locator('#batch-molecules .batch-draft-row').first().locator('input[aria-label="Batch 실행 포함"]').uncheck();assert.equal(await page.evaluate(()=>batchPayload().jobs.length),3);
+ await page.getByRole('button',{name:'mol4.xyz INP 열기',exact:true}).click();await page.locator('#batch-editor-remove').click();assert.equal(await page.evaluate(()=>batchMolecules.length),3);
  const custom='! PBE0 def2-SVP\n%maxcore 100\n* xyzfile 0 1 mol1.xyz\n';
+ page.once('dialog',d=>d.accept());
  await page.locator('#batch-files').setInputFiles([{name:'custom.inp',mimeType:'text/plain',buffer:Buffer.from(custom)}]);await page.waitForFunction(()=>batchMolecules[0].preset==='Imported INP');assert.equal(await page.evaluate(()=>batchMolecules[0].request.stages[0].input),'custom.inp');
 
  const chained=[{name:'next.inp',mimeType:'text/plain',buffer:Buffer.from('! PBE0 def2-SVP Opt\n%maxcore 100\n* xyzfile 0 3 first.xyz\n')},{name:'first.inp',mimeType:'text/plain',buffer:Buffer.from('! PBE0 def2-SVP Opt\n%maxcore 100\n* xyzfile 0 1 mol2.xyz\n')}];
+ page.once('dialog',d=>d.accept());
  await page.locator('#batch-files').setInputFiles(chained);await page.waitForFunction(()=>batchMolecules[1].request.stages.length===2&&batchMolecules[1].request.stages[0].input==='first.inp');
  assert.equal(await page.evaluate(()=>batchMolecules[1].request.stages[1].source),'first.xyz');
  await page.locator('#batch-drop').dispatchEvent('drop',{dataTransfer:await page.evaluateHandle(xyz=>{const dt=new DataTransfer();dt.items.add(new File([xyz],'drop.xyz',{type:'text/plain'}));return dt},xyz)});await page.waitForFunction(()=>batchMolecules.some(m=>m.name==='drop.xyz'));
@@ -69,8 +74,8 @@ const fs=require('fs'),assert=require('assert');
 
  // Selection is distinct from the checkbox that includes a molecule in a run.
  const originalCount=await page.evaluate(()=>batchMolecules.length);
- await page.locator('#batch-molecules tr').nth(0).locator('input[aria-label="목록 선택"]').check();
- await page.locator('#batch-molecules tr').nth(1).locator('input[aria-label="목록 선택"]').check();
+ await page.locator('#batch-molecules .batch-draft-row').nth(0).locator('input[aria-label="목록 선택"]').check();
+ await page.locator('#batch-molecules .batch-draft-row').nth(1).locator('input[aria-label="목록 선택"]').check();
  assert((await page.locator('#batch-selected-count').innerText()).includes('2개 선택'));
  page.once('dialog',d=>d.accept());
  await page.locator('#batch-remove-selected').click();
@@ -117,13 +122,13 @@ const fs=require('fs'),assert=require('assert');
  let autoPayload=await page.evaluate(()=>batchPayload());
  assert.equal(autoPayload.limits.cpu,16);
  assert.deepEqual(autoPayload.auto.eligible,[true,true]);
- const detail=page.locator('#batch-molecules tr').first().locator('details').first();
- await detail.locator('summary').click();
- const text=detail.locator('textarea');
+ await page.locator('.batch-draft-name').first().click();
+ const text=page.locator('#batch-editor');
  await text.fill((await text.inputValue())+'\n# user edit\n');
  autoPayload=await page.evaluate(()=>batchPayload());
  assert.deepEqual(autoPayload.auto.eligible,[false,true]);
  await page.locator('#batch-start').click();
+ await page.locator('#batch-review-confirm').click();
  await page.waitForFunction(()=>document.querySelector('#batch-status').textContent.includes('등록했습니다'));
  assert.deepEqual(submitted.auto.eligible,[false,true]);
  await page.locator('#batch-auto').uncheck();

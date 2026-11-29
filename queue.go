@@ -34,6 +34,7 @@ type QueueEntry struct {
 	RAMMB   int        `json:"ramMB"`
 	AutoResources bool `json:"autoResources,omitempty"`
 	AutoEligible bool `json:"autoEligible,omitempty"`
+	ReviewedInput bool `json:"reviewedInput,omitempty"`
 	WaitReason string `json:"waitReason,omitempty"`
 	Job     *Job       `json:"job"`
 	ETA     etaView    `json:"eta"`
@@ -51,6 +52,8 @@ type JobQueue struct {
 	path        string
 	app         *App
 	autoRetry bool
+	review *queueReview
+	draft batchDraftStore
 	resourceProbe func() resourceSystem
 }
 
@@ -59,6 +62,7 @@ func (q *JobQueue) probeResources() resourceSystem {
 	return systemResources()
 }
 
+var orcaLineComments = regexp.MustCompile(`#[^\r\n]*`)
 var palKeyword = regexp.MustCompile(`(?i)\bPAL(\d+)\b`)
 
 func resources(req RunRequest) (cpu, ram int, err error) {
@@ -88,8 +92,9 @@ func resources(req RunRequest) (cpu, ram int, err error) {
 			return 0, 0, fmt.Errorf("%s: Queue는 * xyzfile 입력 한 개가 필요합니다", s.Input)
 		}
 		p := 1
-		procs := nprocsRx.FindAllStringSubmatch(inp, -1)
-		pals := palKeyword.FindAllStringSubmatch(inp, -1)
+		resourceInput:=orcaLineComments.ReplaceAllString(inp,"")
+		procs := nprocsRx.FindAllStringSubmatch(resourceInput, -1)
+		pals := palKeyword.FindAllStringSubmatch(resourceInput, -1)
 		if len(procs)+len(pals) > 1 {
 			return 0, 0, fmt.Errorf("%s: 중복 PAL 설정을 정리하세요", s.Input)
 		}
@@ -237,10 +242,10 @@ func (q *JobQueue) dispatchLocked() {
 			// when the next live sample is obtained. Account for reservations
 			// made in this dispatch pass (conservative if allocation already began).
 			sys.BudgetMB=max(0,sys.BudgetMB-launchedRAM)
-			if e.AutoEligible && e.Job==nil {
+			if e.AutoEligible && !e.ReviewedInput && e.Job==nil {
 				waiting:=0
 				for _, candidate:=range q.Jobs {
-					if candidate.State=="Pending" && !candidate.Held && candidate.AutoEligible && candidate.Job==nil {waiting++}
+					if candidate.State=="Pending" && !candidate.Held && candidate.AutoEligible && !candidate.ReviewedInput && candidate.Job==nil {waiting++}
 				}
 				req,c,r,err:=replanPendingAllocation(e.Request,q.Limits.CPU-cpu,q.Limits.RAMMB-ram,q.Limits.Concurrency-n,waiting,sys)
 				if err!=nil {e.WaitReason=err.Error();q.scheduleAutoRetryLocked();continue}
@@ -270,6 +275,7 @@ func (q *JobQueue) dispatchLocked() {
 		e.worker = worker
 		e.State = "Running"
 		e.Job.State = "running"
+		e.Job.reviewedInput = e.ReviewedInput
 		e.Job.Started = time.Now().Format(time.RFC3339)
 		e.Job.Finished = ""
 		worker.onChange = func() { q.mu.Lock(); defer q.mu.Unlock(); _ = q.saveLocked() }
@@ -688,6 +694,8 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 		default:
 			fail(w, 400, "지원하는 보고서 형식은 csv 또는 txt입니다")
 		}
+	case "/api/queue/draft":
+		q.batchDraftRoute(w,r)
 	case "/api/queue", "/api/queue/preflight":
 		if r.Method == "GET" && r.URL.Path == "/api/queue" {
 			q.mu.Lock()
@@ -700,12 +708,7 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 			fail(w, 405, "Method not allowed")
 			return
 		}
-		var x struct {
-			Jobs   []RunRequest `json:"jobs"`
-			Limits QueueLimits  `json:"limits"`
-			Auto *struct { Eligible []bool `json:"eligible"` } `json:"auto,omitempty"`
-			Append bool `json:"append,omitempty"`
-		}
+		var x queueSubmitRequest
 		if json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&x) != nil {
 			fail(w, 400, "입력을 읽지 못했습니다")
 			return
@@ -717,6 +720,19 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		active:=q.activeLocked()
+		previewing:=x.Review&&r.URL.Path=="/api/queue/preflight"
+		submitting:=x.Review&&r.URL.Path=="/api/queue"
+		if previewing {q.review=nil}
+		var digest [32]byte
+		if x.Review {digest=x.fingerprint()}
+		if submitting {
+			review:=q.review
+			if review==nil||x.Approval!=review.Token||digest!=review.Digest||
+				review.Active!=active||(active&&review.QueueLimits!=q.Limits) {
+				fail(w,409,"Batch 설정 또는 Queue 상태가 변경됐습니다. 최종 INP를 다시 검토하세요.")
+				return
+			}
+		}
 		if active&&!x.Append{fail(w,409,"실행·대기 작업이 있습니다. 기존 Queue에 추가를 선택하세요");return}
 		if active {
 			if x.Auto!=nil {
@@ -731,8 +747,12 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		for i, req := range x.Jobs { x.Jobs[i] = normalizeORCARequest(req) }
-		if x.Auto != nil {
+		if submitting {
+			x.Jobs,x.Limits=q.review.Jobs,q.review.Limits
+		} else {
+			for i,req:=range x.Jobs {x.Jobs[i]=normalizeORCARequest(req)}
+		}
+		if x.Auto != nil && !submitting {
 			sys:=q.probeResources()
 			// An explicit append joins the existing reservation envelope.
 			// Current low free RAM may delay launch, not prevent queueing.
@@ -770,10 +790,18 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 			reports = append(reports, p)
 			automatic := x.Auto != nil && x.Auto.Eligible[i]
 			allocations=append(allocations,allocationView{Label:req.Label,CPU:cpu,RAMMB:ram,Automatic:automatic})
-			entries = append(entries, &QueueEntry{ID: queueID(), Label: req.Label, State: "Pending", Request: req, CPU: cpu, RAMMB: ram, AutoResources: x.Auto != nil, AutoEligible: automatic})
+			entries = append(entries, &QueueEntry{ID: queueID(), Label: req.Label, State: "Pending", Request: req, CPU: cpu, RAMMB: ram, AutoResources: x.Auto != nil, AutoEligible: automatic, ReviewedInput: submitting})
 		}
 		if r.URL.Path == "/api/queue/preflight" {
-			respond(w, 200, map[string]interface{}{"ok": valid, "reports": reports, "limits":x.Limits, "allocations":allocations})
+			result:=map[string]interface{}{"ok": valid, "reports": reports, "limits":x.Limits, "allocations":allocations}
+			if previewing {
+				result["preview"]=queuePreview(x.Jobs)
+				if valid {
+					q.review=&queueReview{Token:queueID(),Digest:digest,Jobs:x.Jobs,Limits:x.Limits,Active:active,QueueLimits:q.Limits}
+					result["approval"]=q.review.Token
+				}
+			}
+			respond(w,200,result)
 			return
 		}
 		if !valid {
@@ -808,6 +836,7 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, err.Error())
 			return
 		}
+		if submitting {q.review=nil}
 		q.dispatchLocked()
 		for i,e:=range entries {allocations[i].CPU=e.CPU;allocations[i].RAMMB=e.RAMMB}
 		respond(w, 200, map[string]interface{}{"ok": true,"limits":x.Limits,"allocations":allocations})

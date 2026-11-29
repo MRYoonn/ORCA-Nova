@@ -72,6 +72,7 @@ type Job struct {
 	stageStarted    time.Time
 	stageKey        string
 	stageKeys       []string
+	reviewedInput   bool
 }
 type App struct {
 	updating bool
@@ -653,19 +654,40 @@ func (a *App) failure(j *Job, msg string, outputPath string) {
 }
 func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job) {
 	verifiedStages := make([]string, 0, len(req.Stages))
+	succeeded := false
 	defer func() {
+		var tripErr error
 		if req.Triplet != nil {
-			if err := writeTripletSummary(j.Folder, req); err != nil { a.updateJob(j, func(j *Job) { j.Message += " (Triplet 비교 보고서: "+err.Error()+")" }) }
+			tripErr = writeTripletSummary(j.Folder, req)
 		}
-		path, err := writeAnalysisReports(j.Folder, req, verifiedStages)
-		if err == nil {
-			a.updateJob(j, func(j *Job) { j.ReportFile = path })
-		} else {
-			a.updateJob(j, func(j *Job) { j.Message += " (보고서 저장 실패: " + err.Error() + ")" })
-		}
+		path, reportErr := writeAnalysisReports(j.Folder, req, verifiedStages)
+		a.updateJob(j, func(j *Job) {
+			if a.job == j {
+				a.process = nil
+				a.cancel = nil
+			}
+			if succeeded {
+				j.State = "completed"
+				j.Message = "모든 계산 단계가 정상 종료됐어요. 상태·Frequency·Spin을 별도로 검토하세요."
+				j.Finished = time.Now().Format(time.RFC3339)
+			}
+			if tripErr != nil {
+				j.Message += " (Triplet 비교 보고서: " + tripErr.Error() + ")"
+			}
+			if reportErr != nil {
+				j.Message += " (보고서 저장 실패: " + reportErr.Error() + ")"
+			} else {
+				j.ReportFile = path
+			}
+		})
 	}()
-	defer func() { a.mu.Lock(); a.process = nil; a.cancel = nil; a.mu.Unlock() }()
 	for i, stage := range req.Stages {
+		if j.reviewedInput {
+			if err:=checkReviewedInput(j.Folder,req,stage);err!=nil {
+				a.failure(j,err.Error(),"")
+				return
+			}
+		}
 		done := false
 		for _, name := range j.CompletedStages {
 			if name == stage.Input {
@@ -792,15 +814,13 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 		if i < len(j.stageKeys) {
 			a.history.observe(j.stageKeys[i], time.Since(j.stageStarted).Seconds())
 		}
-		if path, err := writeAnalysisReports(j.Folder, req, verifiedStages); err == nil {
-			a.updateJob(j, func(j *Job) { j.ReportFile = path })
+		if i+1 < len(req.Stages) {
+			if path, err := writeAnalysisReports(j.Folder, req, verifiedStages); err == nil {
+				a.updateJob(j, func(j *Job) { j.ReportFile = path })
+			}
 		}
 	}
-	a.updateJob(j, func(j *Job) {
-		j.State = "completed"
-		j.Message = "모든 계산 단계가 정상 종료됐어요. 상태·Frequency·Spin을 별도로 검토하세요."
-		j.Finished = time.Now().Format(time.RFC3339)
-	})
+	succeeded = true
 }
 func checkOut(path string) (bool, bool, error) {
 	f, err := os.Open(path)

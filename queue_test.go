@@ -42,6 +42,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("ORCA_NOVA_MOCK") == "1" {
 		inp, _ := os.ReadFile(os.Args[1])
 		s := string(inp)
+		if os.Getenv("ORCA_NOVA_RECORD_INPUT")=="1" {
+			if err:=os.WriteFile(os.Args[1]+".executed",inp,0600);err!=nil {os.Exit(42)}
+		}
 		_ = os.WriteFile("started", []byte("yes"), 0600)
 		time.Sleep(150 * time.Millisecond)
 		if strings.Contains(s, "MOCK_FAIL") {

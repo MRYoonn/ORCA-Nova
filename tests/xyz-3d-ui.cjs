@@ -54,7 +54,7 @@ const xyz='3\nWater\nO 0.0000 0.0000 0.0000\nH 0.7586 0.0000 0.5043\nH -0.7586 0
   await page.locator('#nav-batch').click();
   await page.locator('#batch-files').setInputFiles({name:'batch.xyz',mimeType:'text/plain',buffer:Buffer.from(xyz)});
   await page.waitForFunction(()=>batchMolecules.length===1);
-  await page.locator('#batch-molecules .batch-inputs button').first().click();
+  await page.locator('#batch-editor-3d').first().click();
   assert((await page.locator('#xyz3d-title').innerText()).includes('batch.xyz'));
   await page.locator('#xyz3d-close').click();
   const failures=await page.evaluate(()=>{

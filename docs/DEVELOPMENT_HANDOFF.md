@@ -34,3 +34,12 @@
 - `orca_keywords.go` and `assets/desktop.html` own the ORCA 6 Functional labels and execution spellings. Checks cover 45 calculations, 29 presets and 123 generated INPs, plus the existing Batch, Glorius, SI and Triplet suites.
 - `hat_mapping.go` and `hat_workflow.go` check the declared H transfer, optimized endpoint graphs, common model and final NEB-TS artifact. `hat_restart.go` resumes from checked outputs. `hat_export.go` uses the desktop execution and validation pipeline in the Windows ZIP.
 - Resume validation on a licensed Windows ORCA 6.0.1/6.1.x workstation with the reported H14/H17 XYZ pair. Record the final NEB-TS artifact and IRC endpoint names, then qualify Hessian handoff with the applicable ORCA manual and execution results. ORCA 7 is unqualified.
+
+## Batch final INP editor
+
+- Development branch `feat/batch-final-inp-editor` starts from Stable `v1.10.0` at `d933245`.
+- Batch shows a compact molecule list and a per-stage editor. Edits update the draft immediately, and the app saves it locally in `batch-draft.json` for the next session. Per-molecule preset replacement requires confirmation for Modified input, and bulk preset application leaves those drafts alone.
+- Select molecules, open the common settings, and review the before/after INPs before applying. The edits preserve each stage's Charge / Multiplicity. Optimization thresholds affect optimization stages. Literature-level workflows and custom override blocks are guarded against incompatible bulk changes.
+- The final preview uses the server's normalized, resource-planned INP files. Submission consumes the approval for that exact request. The scheduler waits if memory falls and verifies each saved INP before starting the process.
+- Edited inputs remain fixed unless the molecule enables Auto PAL/MaxCore. Auto rewrites the two numeric settings and preserves the rest of the file. Dynamic dispatch allocation remains available to existing callers that use the earlier submission API.
+- Local Go Test/Vet, Chromium, browser + authenticated backend and Windows amd64 cross-build passed. Queue regression checks the exact bytes read by a mock ORCA child. Real licensed ORCA was unavailable in the cloud test environment.
