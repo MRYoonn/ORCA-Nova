@@ -68,3 +68,8 @@
 - The source includes the follow-up Windows smoke changes from `1bf7c52`. Private Windows Job Objects and a per-profile Queue lock cover normal dispatch, explicit cancellation and backend death. Windows CI exercises an owned Mock descendant and an unrelated process. Actual Windows reboot and installed ORCA/MPI remain separate acceptance tasks.
 - Batch review binds the executable and attached files to the approved payload. Verified stage receipts retain producing INP, input/output digests, and timestamp. Existing retry results remain available in per-Queue attempt history.
 - Batch / Queue exposes public Windows installation-test drafts and per-attempt evidence reports. The installed engine path and digest precede execution, and the observed version comes from the OUT banner. Licensed NEB-TS/IRC and GBW/Hessian acceptance remain pending.
+
+## v1.13.0 candidates
+
+- RC.1 adds one-electron research drafts and completed-OUT vertical/adiabatic redox analysis. RC.2 adds the oxidative PCET square and user-confirmed, evidence-bound atom labels with signed population comparisons and exports.
+- Next work includes internal redox standards, PCET combination screening, chemical mapping acceptance for the uracil family, excited-state analysis, general reaction mechanisms and project archive/restore. The Windows acceptance drafts remain available for locally installed ORCA engines.
