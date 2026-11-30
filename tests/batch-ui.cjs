@@ -44,6 +44,12 @@ const fs=require('fs'),assert=require('assert');
   const matrix=route.request().postDataJSON();assert.equal(matrix[1][5],-0.25);
   return route.fulfill({contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',body:'workbook fixture'});
  }
+ if(u.pathname==='/api/research/uvvis'){
+  const req=route.request().postDataJSON();assert.deepEqual(req.result,{job:'redox-ref',stage:'ref.inp'});assert.equal(req.fwhmEV,0.2);
+  return route.fulfill({json:{EngineVersion:'6.1.1',FWHMEV:0.2,Missing:1,Output:'spectrum.out',Input:'spectrum.inp',
+   Lines:[{Root:1,EnergyEV:4,WavelengthNM:309.96,OscillatorStrength:0.5}],
+   Points:[{EnergyEV:3.5,IntensityPerEV:0},{EnergyEV:4,IntensityPerEV:1},{EnergyEV:4.5,IntensityPerEV:0}]}});
+ }
  if(u.pathname==='/api/queue/results')return route.fulfill({json:{Stages:[{Stage:{name:'S0 Opt',source:'mol1.xyz'},Analysis:{Status:'Completed',Method:'PBE0 def2-SVP',Geometry:'mol1.xyz',Electronic:-100.123,Roots:[{Kind:'S',Root:1,EV:3.14},{Kind:'T',Root:1,EV:2.71}],Populations:{Mulliken:[{Index:4,Element:'C',Spin:0.125},{Index:5,Element:'N',Spin:-0.25}]}}},{Stage:{name:'Unrun stage',source:'first.xyz'},Analysis:{Status:'Not calculated'}}]}});
  if(u.pathname==='/api/queue/preflight'){
   const payload=route.request().postDataJSON();
@@ -405,6 +411,13 @@ const fs=require('fs'),assert=require('assert');
  const bar=page.locator('#atom-label-plot rect').last();assert(Number(await bar.getAttribute('x'))<410);
  for(const [id,filename] of Object.entries({csv:'orca_atom_labels.csv',xlsx:'orca_atom_labels.xlsx',svg:'orca_atom_spin.svg',png:'orca_atom_spin.png'})){
   const [file]=await Promise.all([page.waitForEvent('download'),page.locator('#atom-label-'+id).click()]);assert.equal(file.suggestedFilename(),filename);
+ }
+ await page.getByText('광화학 · UV–Vis 흡수 모사',{exact:true}).click();
+ await page.locator('#uvvis-source').selectOption({label:'Reference'});await page.locator('#uvvis-run').click();
+ await page.waitForFunction(()=>$('uvvis-note').textContent.includes('spectrum.out'));
+ assert((await page.locator('#uvvis-lines').textContent()).includes('309.96'));
+ for(const format of ['csv','svg']){
+  const [file]=await Promise.all([page.waitForEvent('download'),page.locator('#uvvis-'+format).click()]);assert.equal(file.suggestedFilename(),'orca_uvvis.'+format);
  }
  assert.deepEqual(errors,[]);console.log('PASS browser: multi XYZ batch, deletion, transfers, parallel budget, live queue untouched and no JS errors');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

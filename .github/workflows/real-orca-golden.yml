@@ -1,13 +1,15 @@
 name: Real ORCA 6.1.1 Golden Validation
 on:
   push:
-    branches: ['feat/orca-real-golden-*']
+    branches: ['feat/orca-real-golden-*', 'feat/research-uvvis*']
   pull_request:
     paths:
       - 'real_orca_golden_test.go'
       - '.github/workflows/real-orca-golden.yml'
       - 'report.go'
       - 'visualization.go'
+      - 'uvvis.go'
+      - 'uvvis_test.go'
   workflow_dispatch:
 permissions:
   contents: read

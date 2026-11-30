@@ -73,3 +73,8 @@
 
 - RC.1 adds one-electron research drafts and completed-OUT vertical/adiabatic redox analysis. RC.2 adds the oxidative PCET square and user-confirmed, evidence-bound atom labels with signed population comparisons and exports.
 - Next work includes internal redox standards, PCET combination screening, chemical mapping acceptance for the uracil family, excited-state analysis, general reaction mechanisms and project archive/restore. The Windows acceptance drafts remain available for locally installed ORCA engines.
+
+## Photochemistry development
+
+- The `feat/research-uvvis` branch adds Gaussian UV–Vis simulation from completed TD-DFT Singlet roots and electric-dipole oscillator strengths. The plot reports oscillator strength per eV and exports CSV and SVG. The input and output paths and observed engine version remain visible.
+- The synthetic integration check preserves the supplied oscillator-strength area. A separate benzene fixture reads actual ORCA 6.1.1 transition data. SOC, NTO, root tracking, linewidth prediction and experimental spectral validation are pending.

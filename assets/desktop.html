@@ -1496,6 +1496,16 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
   <button class="btn small ghost" type="button" id="batch-ent-check">T₁ 비교</button></div>
   <pre class="batch-status" id="batch-ent-result" role="status"></pre>
  </details>
+ <details><summary>광화학 · UV–Vis 흡수 모사</summary>
+  <p class="batch-note">완료된 TD-DFT OUT의 Singlet 전이 에너지와 전기쌍극자 oscillator strength를 사용합니다. Gaussian 선폭은 eV 단위이며, 이론 전이의 세기 분포를 표시합니다.</p>
+  <div class="batch-controls"><label>TD-DFT 결과 <select class="control" id="uvvis-source"></select></label>
+   <label>Gaussian FWHM (eV) <input class="control" id="uvvis-width" type="number" min="0.01" max="3" step="0.01" value="0.20"></label>
+   <button class="btn small ghost" id="uvvis-run" type="button">스펙트럼 계산</button>
+   <button class="btn small ghost" id="uvvis-csv" type="button" disabled>CSV</button>
+   <button class="btn small ghost" id="uvvis-svg" type="button" disabled>SVG</button></div>
+  <pre class="batch-status" id="uvvis-note" role="status"></pre><div id="uvvis-plot"></div>
+  <div class="batch-table-wrap"><table class="batch-table"><thead><tr><th>Singlet root</th><th>eV</th><th>nm</th><th>Oscillator strength</th></tr></thead><tbody id="uvvis-lines"></tbody></table></div>
+ </details>
  <details><summary>Photoredox · Excited-state 전위 환산</summary>
   <div class="batch-controls"><label>Ground Eox, V <input class="control" type="number" step="any" id="redox-ox"></label>
    <label>Ground Ered, V <input class="control" type="number" step="any" id="redox-red"></label>
@@ -2527,7 +2537,7 @@ function verticalTransferEstimate(donor,acceptor){
  return {donorEV,acceptorEV,differenceEV:acceptorEV-donorEV};
 }
 function populateTransferSelectors(){
- for(const id of ['batch-ent-donor','batch-ent-acceptor','ground-redox-base','ground-redox-ion','pcet-square-xh','pcet-square-ox','pcet-square-dep','pcet-square-rad','atom-label-reference','atom-label-target']){
+ for(const id of ['batch-ent-donor','batch-ent-acceptor','ground-redox-base','ground-redox-ion','pcet-square-xh','pcet-square-ox','pcet-square-dep','pcet-square-rad','atom-label-reference','atom-label-target','uvvis-source']){
   const select=$(id),old=select.value;
   select.replaceChildren(new Option('결과 선택',''),...batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key)).map(r=>new Option(r.label,r.key)));
   if([...select.options].some(o=>o.value===old))select.value=old;
@@ -2536,11 +2546,54 @@ function populateTransferSelectors(){
  $('ground-redox-result').textContent='';
  $('pcet-square-result').textContent='';
  clearAtomComparison();
+ clearUVVis();
 }
 function selectedResearchResult(selected){
  if(!selected)throw Error('비교 표에서 결과를 선택하고 각 전자 상태를 지정하세요.');
  const [job,stage]=JSON.parse(selected);return {job,stage};
 }
+let uvvisEvidence=null,uvvisPlot=null;
+function clearUVVis(){
+ uvvisEvidence=null;uvvisPlot=null;$('uvvis-lines').replaceChildren();$('uvvis-plot').replaceChildren();$('uvvis-note').textContent='';
+ $('uvvis-csv').disabled=true;$('uvvis-svg').disabled=true;
+}
+$('uvvis-source').oninput=$('uvvis-width').oninput=clearUVVis;
+function renderUVVis(r){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('xmlns',svg.namespaceURI);svg.setAttribute('viewBox','0 0 700 300');svg.setAttribute('role','img');svg.setAttribute('aria-label','Gaussian UV–Vis 흡수 모사');
+ svg.style.width='100%';svg.style.maxWidth='700px';
+ const node=(type,attrs,text)=>{const e=document.createElementNS(svg.namespaceURI,type);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);if(text!=null)e.textContent=text;svg.append(e);};
+ const lo=r.Points[0].EnergyEV,hi=r.Points.at(-1).EnergyEV;
+ const top=r.Points.reduce((max,p)=>Math.max(max,p.IntensityPerEV),0);
+ const x=e=>62+610*(e-lo)/(hi-lo),y=v=>242-(top?200*v/top:0);
+ node('rect',{width:700,height:300,fill:'#101c28'});node('path',{d:'M62 35 V242 H672',fill:'none',stroke:'#bac9da'});
+ for(let i=0;i<=5;i++){
+  const energy=lo+(hi-lo)*i/5;
+  node('text',{x:x(energy),y:261,fill:'#eef6ff','text-anchor':'middle','font-size':10},energy.toFixed(2));
+ }
+ node('text',{x:366,y:285,fill:'#eef6ff','text-anchor':'middle','font-size':13},'Energy (eV)');
+ node('text',{x:10,y:24,fill:'#eef6ff','font-size':12},'Oscillator strength / eV · max '+top.toExponential(3));
+ node('polyline',{points:r.Points.map(p=>x(p.EnergyEV).toFixed(2)+','+y(p.IntensityPerEV).toFixed(2)).join(' '),fill:'none',stroke:'#7ee2cc','stroke-width':2});
+ $('uvvis-plot').append(svg);return svg;
+}
+$('uvvis-run').onclick=async()=>{
+ clearUVVis();const value=$('uvvis-source').value,width=$('uvvis-width').valueAsNumber;
+ try{
+  const r=await desktopAPI('research/uvvis',{result:selectedResearchResult(value),fwhmEV:width});
+  if(value!==$('uvvis-source').value||width!==$('uvvis-width').valueAsNumber)return;
+  uvvisEvidence=r;uvvisPlot=renderUVVis(r);
+  for(const line of r.Lines){const tr=document.createElement('tr');
+   for(const v of [line.Root,line.EnergyEV.toFixed(5),line.WavelengthNM.toFixed(2),line.OscillatorStrength.toPrecision(8)]){
+    const cell=document.createElement('td');cell.textContent=v;tr.append(cell);
+   }
+   $('uvvis-lines').append(tr);
+  }
+  $('uvvis-note').textContent=['ORCA '+r.EngineVersion+' · Gaussian FWHM '+r.FWHMEV+' eV · 누락 또는 불일치 전이 '+r.Missing+'개',r.Output,r.Input].join('\n');
+  $('uvvis-csv').disabled=false;$('uvvis-svg').disabled=false;
+ }catch(e){$('uvvis-note').textContent=e.message;}
+};
+$('uvvis-csv').onclick=()=>{if(uvvisEvidence)download('orca_uvvis.csv','Energy (eV),Oscillator strength per eV\n'+uvvisEvidence.Points.map(p=>p.EnergyEV+','+p.IntensityPerEV).join('\n'),'text/csv;charset=utf-8');};
+$('uvvis-svg').onclick=()=>{if(uvvisPlot)download('orca_uvvis.svg',new XMLSerializer().serializeToString(uvvisPlot),'image/svg+xml');};
 let atomLabelReview=null,atomLabelTable=[],atomLabelPlot=null;
 function clearAtomComparison(){
  atomLabelTable=[];atomLabelPlot=null;
