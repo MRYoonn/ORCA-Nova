@@ -44,7 +44,7 @@ func TestRedoxDraftsValidateElectronicStates(t *testing.T) {
 func TestRedoxIndependentEnergyAndSign(t *testing.T) {
 	base, oxidized, reduced := -75.0, -74.75, -75.2
 	zero, temp, reference, experiment := 0, 298.15, 4.4, 2.0
-	ref := redoxEvidence{OrcaAnalysis: OrcaAnalysis{MolecularFormula: "H2O", EngineVersion: "6.1.1", Normal: true, SCFConverged: true,
+	ref := researchStateEvidence{OrcaAnalysis: OrcaAnalysis{MolecularFormula: "H2O", EngineVersion: "6.1.1", Normal: true, SCFConverged: true,
 		Optimized: true, Multiplicity: 1, Gibbs: &base, ImaginaryCount: &zero, Temperature: &temp, Settings: "! pbe0 def2-svp smd(water) opt freq\n"}, GeometryDigest: sha256.Sum256([]byte(acceptanceWater))}
 	state := ref
 	state.Multiplicity = 2
@@ -118,11 +118,11 @@ func TestRedoxReadsCompletedOUTAndRejectsTampering(t *testing.T) {
 		}
 		q.Jobs = append(q.Jobs, &QueueEntry{ID: id, State: "Completed", Request: job, Job: &Job{Folder: folder, CompletedStages: []string{s.Input}}})
 	}
-	x, err := q.redoxEvidence(researchResultRef{"0", jobs[0].Stages[0].Input})
+	x, err := q.researchEvidence(researchResultRef{"0", jobs[0].Stages[0].Input})
 	if err != nil {
 		t.Fatal(err)
 	}
-	y, err := q.redoxEvidence(researchResultRef{"1", jobs[1].Stages[0].Input})
+	y, err := q.researchEvidence(researchResultRef{"1", jobs[1].Stages[0].Input})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestRedoxReadsCompletedOUTAndRejectsTampering(t *testing.T) {
 	if err := os.WriteFile(y.Output, []byte("edited"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.redoxEvidence(researchResultRef{"1", jobs[1].Stages[0].Input}); err == nil {
+	if _, err := q.researchEvidence(researchResultRef{"1", jobs[1].Stages[0].Input}); err == nil {
 		t.Fatal("modified OUT was accepted")
 	}
 }

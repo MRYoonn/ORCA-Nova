@@ -1505,6 +1505,24 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
   <small class="batch-note">위 값의 용매, 온도 및 기준 전극을 동일하게 맞추세요. PT 계산은 pKa(BH⁺)가 있는 경우 표시됩니다.</small>
   <pre class="batch-status" id="pcet-result" role="status"></pre>
  </details>
+ <details><summary>PCET · 실제 OUT 사각 사이클</summary>
+  <p class="batch-note">같은 계산 수준의 네 최소점을 지정하고 공통 용매, 온도, 표준상태의 저장고 자유에너지를 입력하세요. 대상 결합과 구조 대응은 직접 확인하세요.</p>
+  <div class="batch-controls">
+   <label>X–H <select class="control" id="pcet-square-xh"></select></label>
+   <label>산화 X–H <select class="control" id="pcet-square-ox"></select></label>
+   <label>탈양성자화 X <select class="control" id="pcet-square-dep"></select></label>
+   <label>탈수소 라디칼 X <select class="control" id="pcet-square-rad"></select></label>
+  </div>
+  <div class="batch-controls">
+   <label>H⁺ 자유에너지 (Eh) <input class="control" id="pcet-square-proton" type="number" step="any"></label>
+   <label>e⁻ 자유에너지 (Eh) <input class="control" id="pcet-square-electron" type="number" step="any"></label>
+   <label>H· 자유에너지 (Eh, BDFE용) <input class="control" id="pcet-square-h" type="number" step="any"></label>
+   <label>표준상태 <input class="control" id="pcet-square-standard"></label>
+   <label>저장고 자유에너지 출처 <input class="control" id="pcet-square-source"></label>
+   <button class="btn small ghost" id="pcet-square-run" type="button">사각 사이클 계산</button>
+  </div>
+  <pre class="batch-status" id="pcet-square-result" role="status"></pre>
+ </details>
 
 </details>
 
@@ -2487,13 +2505,18 @@ function verticalTransferEstimate(donor,acceptor){
  return {donorEV,acceptorEV,differenceEV:acceptorEV-donorEV};
 }
 function populateTransferSelectors(){
- for(const id of ['batch-ent-donor','batch-ent-acceptor','ground-redox-base','ground-redox-ion']){
+ for(const id of ['batch-ent-donor','batch-ent-acceptor','ground-redox-base','ground-redox-ion','pcet-square-xh','pcet-square-ox','pcet-square-dep','pcet-square-rad']){
   const select=$(id),old=select.value;
   select.replaceChildren(new Option('결과 선택',''),...batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key)).map(r=>new Option(r.label,r.key)));
   if([...select.options].some(o=>o.value===old))select.value=old;
  }
  $('batch-ent-result').textContent='';
  $('ground-redox-result').textContent='';
+ $('pcet-square-result').textContent='';
+}
+function selectedResearchResult(selected){
+ if(!selected)throw Error('비교 표에서 결과를 선택하고 각 전자 상태를 지정하세요.');
+ const [job,stage]=JSON.parse(selected);return {job,stage};
 }
 for(const field of ['base','ion','mode','direction','electrode','absolute','source','standard','experiment']){
  $('ground-redox-'+field).oninput=()=>{$('ground-redox-result').textContent='';};
@@ -2503,7 +2526,7 @@ $('ground-redox-run').onclick=async()=>{
  const snapshot=()=>['base','ion','mode','direction','electrode','absolute','source','standard','experiment'].map(value).join('\0');
  const original=snapshot();
  try{
-  const ref=field=>{const selected=value(field);if(!selected)throw Error('비교 표에서 결과를 선택하고 각 전자 상태를 지정하세요.');const [job,stage]=JSON.parse(selected);return {job,stage};};
+  const ref=field=>selectedResearchResult(value(field));
   const optional=field=>value(field)?Number(value(field)):undefined;
   const r=await desktopAPI('research/redox',{neutral:ref('base'),changed:ref('ion'),mode:value('mode'),direction:value('direction'),
    electrode:value('electrode'),referenceSource:value('source'),standardState:value('standard'),absoluteReferenceV:optional('absolute'),experimentalV:optional('experiment')});
@@ -2519,6 +2542,26 @@ $('ground-redox-run').onclick=async()=>{
   }
   output.textContent=[...lines,...r.Outputs,...r.Inputs].join('\n');
  }catch(e){if(original===snapshot())output.textContent=e.message;}
+};
+const pcetSquareFields=['xh','ox','dep','rad','proton','electron','h','standard','source'];
+for(const field of pcetSquareFields)$('pcet-square-'+field).oninput=()=>{$('pcet-square-result').textContent='';};
+$('pcet-square-run').onclick=async()=>{
+ const output=$('pcet-square-result'),value=field=>$('pcet-square-'+field).value.trim();
+ const fingerprint=()=>pcetSquareFields.map(value).join('\0'),before=fingerprint();
+ try{
+  const choose=field=>selectedResearchResult(value(field));
+  const number=field=>value(field)?Number(value(field)):undefined;
+  const r=await desktopAPI('research/pcet-square',{protonated:choose('xh'),oxidized:choose('ox'),deprotonated:choose('dep'),radical:choose('rad'),
+   protonEh:number('proton'),electronEh:number('electron'),hydrogenAtomEh:number('h'),standardState:value('standard'),reservoirSource:value('source')});
+  if(before!==fingerprint())return;
+  const energy=x=>(x*researchEnergyUnits['kcal/mol']).toFixed(3)+' kcal/mol ('+x.toFixed(7)+' Eh)';
+  const lines=['X–H → X· + H⁺ + e⁻ · '+r.Temperature+' K · '+r.StandardState,
+   'PT → ET  '+energy(r.PT)+' → '+energy(r.ETAfterPT),'ET → PT  '+energy(r.ET)+' → '+energy(r.PTAfterET),
+   'CPET ΔG  '+energy(r.CPET)+' · pKa = ΔG(PT)/(RT·ln 10) = '+r.PKa.toFixed(3)];
+  if(r.BDFE!=null)lines.push('BDFE  '+energy(r.BDFE));
+  lines.push('경로 합 차이 (산술 검산) '+r.Closure.toExponential(2)+' Eh',r.ReservoirSource,...r.States,'속도와 메커니즘은 별도의 근거가 필요합니다.');
+  output.textContent=lines.join('\n');
+ }catch(e){if(before===fingerprint())output.textContent=e.message;}
 };
 $('batch-ent-donor').onchange=$('batch-ent-acceptor').onchange=()=>{$('batch-ent-result').textContent='';};
 $('batch-ent-check').onclick=()=>{

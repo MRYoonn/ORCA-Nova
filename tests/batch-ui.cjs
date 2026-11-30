@@ -24,6 +24,12 @@ const fs=require('fs'),assert=require('assert');
   assert.deepEqual(req.neutral,{job:'redox-ref',stage:'ref.inp'});assert.deepEqual(req.changed,{job:'redox-cat',stage:'cat.inp'});
   return route.fulfill({json:{Mode:'adiabatic',Direction:'oxidation',DeltaEh:0.25,DeltaEV:6.802846561497,DeltaKcal:156.877368515775,Temperature:298.15,Outputs:['reference.out','cation.out'],Inputs:['ref.inp','cat.inp']}});
  }
+ if(u.pathname==='/api/research/pcet-square'){
+  const req=route.request().postDataJSON();
+  assert.deepEqual(req.deprotonated,{job:'pcet-dep',stage:'dep.inp'});
+  assert.equal(req.electronEh,0);assert.equal(req.standardState,'1 M');
+  return route.fulfill({json:{PT:0.01,ETAfterPT:-0.075,ET:0.275,PTAfterET:-0.34,CPET:-0.065,Closure:0,BDFE:0.1,PKa:4.599676,Temperature:298.15,States:['reference.out','cation.out','dep.out','rad.out'],StandardState:'1 M',ReservoirSource:'UI fixture'}});
+ }
  if(u.pathname==='/api/queue/results')return route.fulfill({json:{Stages:[{Stage:{name:'S0 Opt',source:'mol1.xyz'},Analysis:{Status:'Completed',Method:'PBE0 def2-SVP',Geometry:'mol1.xyz',Electronic:-100.123,Roots:[{Kind:'S',Root:1,EV:3.14},{Kind:'T',Root:1,EV:2.71}],Populations:{Mulliken:[{Index:4,Element:'C',Spin:0.125},{Index:5,Element:'N',Spin:-0.25}]}}},{Stage:{name:'Unrun stage',source:'first.xyz'},Analysis:{Status:'Not calculated'}}]}});
  if(u.pathname==='/api/queue/preflight'){
   const payload=route.request().postDataJSON();
@@ -360,5 +366,16 @@ const fs=require('fs'),assert=require('assert');
  await page.locator('#ground-redox-run').click();
  await page.waitForFunction(()=>$('ground-redox-result').textContent.includes('cation.out'));
  assert((await page.locator('#ground-redox-result').textContent()).includes('0.25000000 Eh'));
+ await page.evaluate(()=>{
+  const rows=[{key:JSON.stringify(['pcet-dep','dep.inp']),label:'Deprotonated',analysis:{}},{key:JSON.stringify(['pcet-rad','rad.inp']),label:'Radical',analysis:{}}];
+  batchRelativeRows.push(...rows);for(const row of rows)batchRelativeSelected.add(row.key);
+  renderBatchRelative();
+ });
+ await page.getByText('PCET · 실제 OUT 사각 사이클',{exact:true}).click();
+ for(const [id,label] of Object.entries({xh:'Reference',ox:'Cation',dep:'Deprotonated',rad:'Radical'}))await page.locator('#pcet-square-'+id).selectOption({label});
+ for(const [id,value] of Object.entries({proton:'-0.44',electron:'0',standard:'1 M',source:'UI fixture'}))await page.locator('#pcet-square-'+id).fill(value);
+ await page.locator('#pcet-square-run').click();
+ await page.waitForFunction(()=>$('pcet-square-result').textContent.includes('dep.out'));
+ assert((await page.locator('#pcet-square-result').textContent()).includes('CPET ΔG  -40.788 kcal/mol'));
  assert.deepEqual(errors,[]);console.log('PASS browser: multi XYZ batch, deletion, transfers, parallel budget, live queue untouched and no JS errors');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

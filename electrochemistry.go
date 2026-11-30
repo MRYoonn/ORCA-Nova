@@ -27,9 +27,11 @@ type redoxAnalysisRequest struct {
 	AbsoluteReferenceV, ExperimentalV                          *float64
 }
 
-type redoxEvidence struct {
+type researchStateEvidence struct {
 	OrcaAnalysis
 	GeometryDigest [32]byte
+	Composition    map[string]int
+	Electrons      int
 	Output         string
 	Input          string
 }
@@ -102,7 +104,7 @@ func redoxSettings(input string) string {
 	return comparisonSettings(clean)
 }
 
-func redoxEnergy(req redoxAnalysisRequest, a, b redoxEvidence) (redoxResult, error) {
+func redoxEnergy(req redoxAnalysisRequest, a, b researchStateEvidence) (redoxResult, error) {
 	r := redoxResult{Mode: req.Mode, Direction: req.Direction, Inputs: [2]string{a.Input, b.Input}, Outputs: [2]string{a.Output, b.Output}}
 	chargeStep := 1
 	if req.Direction == "reduction" {
@@ -167,7 +169,7 @@ func redoxEnergy(req redoxAnalysisRequest, a, b redoxEvidence) (redoxResult, err
 	return r, nil
 }
 
-func (q *JobQueue) redoxEvidence(ref researchResultRef) (redoxEvidence, error) {
+func (q *JobQueue) researchEvidence(ref researchResultRef) (researchStateEvidence, error) {
 	var e QueueEntry
 	var stage Stage
 	q.mu.Lock()
@@ -186,7 +188,7 @@ func (q *JobQueue) redoxEvidence(ref researchResultRef) (redoxEvidence, error) {
 	}
 	q.mu.Unlock()
 	if stage.Input == "" || !safeName(stage.Input) || !safeName(stage.Source) || !safeName(stageStem(stage.Input)+".out") {
-		return redoxEvidence{}, fmt.Errorf("완료된 Queue 단계를 선택하세요")
+		return researchStateEvidence{}, fmt.Errorf("완료된 Queue 단계를 선택하세요")
 	}
 	finished := false
 	for _, name := range e.Job.CompletedStages {
@@ -196,7 +198,7 @@ func (q *JobQueue) redoxEvidence(ref researchResultRef) (redoxEvidence, error) {
 		}
 	}
 	if !finished {
-		return redoxEvidence{}, fmt.Errorf("%s 단계의 완료 기록이 없습니다", stage.Input)
+		return researchStateEvidence{}, fmt.Errorf("%s 단계의 완료 기록이 없습니다", stage.Input)
 	}
 	var input, xyz []byte
 	for _, f := range e.Request.Files {
@@ -210,42 +212,52 @@ func (q *JobQueue) redoxEvidence(ref researchResultRef) (redoxEvidence, error) {
 	for name, expected := range map[string][]byte{stage.Source: xyz, stage.Input: input} {
 		data, err := os.ReadFile(filepath.Join(e.Job.Folder, name))
 		if err != nil || len(expected) == 0 || !bytes.Equal(data, expected) {
-			return redoxEvidence{}, fmt.Errorf("%s에서 원본 %s를 확인할 수 없습니다", e.Label, name)
+			return researchStateEvidence{}, fmt.Errorf("%s에서 원본 %s를 확인할 수 없습니다", e.Label, name)
 		}
 	}
 	digest, err := hashHATArtifact(e.Job.Folder, stage.Source)
 	if err != nil {
-		return redoxEvidence{}, err
+		return researchStateEvidence{}, err
 	}
 	outputName := stageStem(stage.Input) + ".out"
 	outputPath := filepath.Join(e.Job.Folder, outputName)
 	out, err := os.Open(outputPath)
 	if err != nil {
-		return redoxEvidence{}, err
+		return researchStateEvidence{}, err
 	}
 	defer out.Close()
 	hash := sha256.New()
 	a, err := ParseOrcaOutput(io.TeeReader(out, hash), outputName, string(input))
 	if err != nil || !a.Found {
-		return redoxEvidence{}, fmt.Errorf("%s OUT 근거를 읽을 수 없습니다", e.Label)
+		return researchStateEvidence{}, fmt.Errorf("%s OUT 근거를 읽을 수 없습니다", e.Label)
 	}
 	record, err := os.ReadFile(filepath.Join(e.Job.Folder, stage.Input+".artifacts.json"))
 	if err == nil {
 		var receipt stageArtifactReceipt
 		if err := json.Unmarshal(record, &receipt); err != nil {
-			return redoxEvidence{}, err
+			return researchStateEvidence{}, err
 		}
 		expected := receipt.Outputs[outputName]
 		if receipt.Producer != "" && (receipt.Producer != stage.Input || !bytes.Equal(expected[:], hash.Sum(nil))) {
-			return redoxEvidence{}, fmt.Errorf("%s OUT이 완료 단계의 기록과 다릅니다", e.Label)
+			return researchStateEvidence{}, fmt.Errorf("%s OUT이 완료 단계의 기록과 다릅니다", e.Label)
 		}
 	} else if !os.IsNotExist(err) {
-		return redoxEvidence{}, err
+		return researchStateEvidence{}, err
 	}
 
 	a.MolecularFormula = molecularFormula(string(xyz))
+	atoms, _, err := xyzGeometry(string(xyz))
+	if err != nil {
+		return researchStateEvidence{}, err
+	}
+	composition := make(map[string]int)
+	electrons := -a.Charge
+	for _, symbol := range atoms {
+		composition[symbol]++
+		electrons += atomicNumbers[symbol]
+	}
 	a.Settings = redoxSettings(string(input))
-	return redoxEvidence{OrcaAnalysis: a, GeometryDigest: digest, Output: outputPath, Input: filepath.Join(e.Job.Folder, stage.Input)}, nil
+	return researchStateEvidence{OrcaAnalysis: a, GeometryDigest: digest, Composition: composition, Electrons: electrons, Output: outputPath, Input: filepath.Join(e.Job.Folder, stage.Input)}, nil
 }
 
 func (a *App) researchRedoxRoute(w http.ResponseWriter, r *http.Request) {
@@ -273,12 +285,12 @@ func (a *App) researchRedoxRoute(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "비교 입력을 읽을 수 없습니다")
 		return
 	}
-	x, err := a.queue.redoxEvidence(req.Neutral)
+	x, err := a.queue.researchEvidence(req.Neutral)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
-	y, err := a.queue.redoxEvidence(req.Changed)
+	y, err := a.queue.researchEvidence(req.Changed)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
