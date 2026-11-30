@@ -10,6 +10,20 @@ const fs=require('fs'),assert=require('assert');
  if(u.pathname==='/api/queue'&&route.request().method()==='POST'){submitted=route.request().postDataJSON();return route.fulfill({json:{ok:true}})}
  if(u.pathname==='/api/queue')return route.fulfill({json:{jobs:queueFixture|| (compareMode?[{id:'j1',label:'Test molecule',state:'Completed',request:{stages:[{name:'S0 Opt',input:'first.inp',source:'mol1.xyz',opt:true}]}}]:[]),paused:false,limits:{concurrency:2,cpu:4,ramMB:8192},batchEta:'약 2분 ~ 약 5분'}});
  if(u.pathname==='/api/queue/diagnosis')return route.fulfill({contentType:'text/plain',body:'SCF convergence failure · OUT 42행'});
+ if(u.pathname==='/api/research/redox-drafts'){
+  const req=route.request().postDataJSON();
+  assert.deepEqual(req.multiplicities,[1,2,2]);assert.equal(req.mode,'adiabatic');
+  const jobs=[0,1,-1].map((q,i)=>{
+   const label='redox_'+i,input=label+'.inp',source=label+'_source.xyz';
+   return {label,files:[{name:source,content:req.xyz},{name:input,content:'! PBE0 def2-SVP Opt Freq\n* xyzfile '+q+' '+req.multiplicities[i]+' '+source+'\n'}],stages:[{name:label,input,source,opt:true}]};
+  });
+  return route.fulfill({json:jobs});
+ }
+ if(u.pathname==='/api/research/redox'){
+  const req=route.request().postDataJSON();
+  assert.deepEqual(req.neutral,{job:'redox-ref',stage:'ref.inp'});assert.deepEqual(req.changed,{job:'redox-cat',stage:'cat.inp'});
+  return route.fulfill({json:{Mode:'adiabatic',Direction:'oxidation',DeltaEh:0.25,DeltaEV:6.802846561497,DeltaKcal:156.877368515775,Temperature:298.15,Outputs:['reference.out','cation.out'],Inputs:['ref.inp','cat.inp']}});
+ }
  if(u.pathname==='/api/queue/results')return route.fulfill({json:{Stages:[{Stage:{name:'S0 Opt',source:'mol1.xyz'},Analysis:{Status:'Completed',Method:'PBE0 def2-SVP',Geometry:'mol1.xyz',Electronic:-100.123,Roots:[{Kind:'S',Root:1,EV:3.14},{Kind:'T',Root:1,EV:2.71}],Populations:{Mulliken:[{Index:4,Element:'C',Spin:0.125},{Index:5,Element:'N',Spin:-0.25}]}}},{Stage:{name:'Unrun stage',source:'first.xyz'},Analysis:{Status:'Not calculated'}}]}});
  if(u.pathname==='/api/queue/preflight'){
   const payload=route.request().postDataJSON();
@@ -327,5 +341,24 @@ const fs=require('fs'),assert=require('assert');
  assert.equal(config.autoCPU,6);
  await page.reload();
  await page.waitForFunction(()=>['single-auto','batch-auto','trip-auto'].every(id=>document.getElementById(id).checked)&&['cores','batch-cpu','trip-budget-cpu'].every(id=>document.getElementById(id).value==='6'));
+ await page.locator('#nav-batch').click();
+ await page.locator('#batch-files').setInputFiles({name:'research-source.xyz',mimeType:'text/plain',buffer:Buffer.from(xyz)});
+ await page.getByRole('button',{name:'research-source.xyz INP 열기',exact:true}).click();
+ await page.getByText('연구 마법사 · 1전자 산화·환원',{exact:true}).click();
+ await page.locator('#wizard-redox-build').click();
+ await page.waitForFunction(()=>batchMolecules.some(m=>m.original==='redox_2'));
+ assert(await page.evaluate(()=>batchMolecules.slice(-3).every(m=>!m.included&&m.custom)));
+ await page.evaluate(()=>{
+  batchRelativeRows=[{key:JSON.stringify(['redox-ref','ref.inp']),label:'Reference',analysis:{}},{key:JSON.stringify(['redox-cat','cat.inp']),label:'Cation',analysis:{}}];
+  for(const row of batchRelativeRows)batchRelativeSelected.add(row.key);
+  renderBatchRelative();
+  $('batch-relative').open=true;document.querySelector('.batch-comparison').open=true;
+ });
+ await page.getByText('전기화학 · 실제 OUT 산화·환원 분석',{exact:true}).click();
+ await page.locator('#ground-redox-base').selectOption({label:'Reference'});
+ await page.locator('#ground-redox-ion').selectOption({label:'Cation'});
+ await page.locator('#ground-redox-run').click();
+ await page.waitForFunction(()=>$('ground-redox-result').textContent.includes('cation.out'));
+ assert((await page.locator('#ground-redox-result').textContent()).includes('0.25000000 Eh'));
  assert.deepEqual(errors,[]);console.log('PASS browser: multi XYZ batch, deletion, transfers, parallel budget, live queue untouched and no JS errors');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});

@@ -1326,6 +1326,15 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
     <label>Multiplicity <input class="control" id="batch-editor-mult" type="number" min="1" step="1"></label>
    </div>
    <label class="batch-auto-edit"><input type="checkbox" id="batch-editor-auto"> 이 분자의 편집 INP에 Auto PAL/MaxCore 적용</label>
+   <details><summary>연구 마법사 · 1전자 산화·환원</summary>
+    <p class="batch-note">이 분자의 원본 XYZ와 Calculate의 Functional, Basis Set, Solvation 설정을 사용합니다. 기준·산화·환원 상태의 초안은 실행 대상에서 제외된 상태로 생성됩니다.</p>
+    <div class="batch-controls"><label>계산 <select class="control" id="wizard-redox-mode"><option value="adiabatic">Adiabatic · Opt/Freq</option><option value="vertical">Vertical · 고정 XYZ</option></select></label>
+     <label>기준 Charge <input class="control" id="wizard-redox-charge" type="number" step="1" value="0"></label>
+     <label>기준 Multiplicity <input class="control" id="wizard-redox-m0" type="number" min="1" step="1" value="1"></label>
+     <label>산화 Multiplicity <input class="control" id="wizard-redox-m1" type="number" min="1" step="1" value="2"></label>
+     <label>환원 Multiplicity <input class="control" id="wizard-redox-m2" type="number" min="1" step="1" value="2"></label>
+     <button class="btn small ghost" id="wizard-redox-build" type="button">전자 상태 초안 만들기</button></div>
+   </details>
    <details><summary>이 Job의 참조 파일</summary>
     <label>GBW / Hessian / CUBE <input id="batch-reference-files" type="file" accept=".gbw,.hess,.cube" multiple></label>
     <p class="batch-note">등록한 참조는 Job 폴더로 복사합니다. INP에는 파일명만 사용하세요. 최종 승인 화면에서 SHA-256을 확인할 수 있습니다.</p>
@@ -1444,6 +1453,22 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
  <div class="batch-table-wrap"><table class="batch-table"><thead><tr id="batch-relative-head"></tr></thead><tbody id="batch-relative-body"></tbody></table></div>
  <div class="batch-controls"><button class="btn small ghost" id="batch-reaction-run" type="button">반응 에너지 계산</button><span class="batch-note">선택한 결과에 반응물은 음수, 생성물은 양수 계수를 입력하세요.</span></div>
  <pre id="batch-reaction-result" class="batch-status" role="status"></pre>
+ <details><summary>전기화학 · 실제 OUT 산화·환원 분석</summary>
+  <p class="batch-note">같은 시작 XYZ와 계산 수준의 완료 결과를 선택하세요. Vertical은 고정 구조 전자에너지 차이, Adiabatic은 최적화 최소점의 같은 온도 Gibbs 에너지 차이를 사용합니다.</p>
+  <div class="batch-controls"><label>기준 상태 <select class="control" id="ground-redox-base"></select></label>
+   <label>산화·환원 상태 <select class="control" id="ground-redox-ion"></select></label>
+   <label>에너지 <select class="control" id="ground-redox-mode"><option value="adiabatic">Adiabatic Gibbs</option><option value="vertical">Vertical electronic</option></select></label>
+   <label>반응 <select class="control" id="ground-redox-direction"><option value="oxidation">산화</option><option value="reduction">환원</option></select></label></div>
+  <details><summary>용액 전위 및 실험값 비교</summary>
+   <p class="batch-note">공통 용매·온도·표준상태와 전자 자유에너지 기준에 맞는 절대 전극전위를 입력하세요. 실험값에도 같은 기준을 적용하세요.</p>
+   <div class="batch-controls"><label>기준 전극 <input class="control" id="ground-redox-electrode" placeholder="Fc⁺/Fc, SCE 또는 SHE"></label>
+    <label>절대 전극전위 (V) <input class="control" id="ground-redox-absolute" type="number" step="any"></label>
+    <label>절대 전위 출처 <input class="control" id="ground-redox-source"></label><label>표준상태 <input class="control" id="ground-redox-standard"></label>
+    <label>실험 전위 (V) <input class="control" id="ground-redox-experiment" type="number" step="any"></label></div>
+  </details>
+  <button class="btn small ghost" id="ground-redox-run" type="button">저장된 결과로 계산</button>
+  <pre class="batch-status" id="ground-redox-result" role="status"></pre>
+ </details>
  <details><summary>Energy Transfer · Vertical T₁</summary>
   <div class="batch-controls"><label>Donor <select class="control" id="batch-ent-donor"></select></label><label>Acceptor <select class="control" id="batch-ent-acceptor"></select></label>
   <button class="btn small ghost" type="button" id="batch-ent-check">T₁ 비교</button></div>
@@ -1599,6 +1624,27 @@ const batchXYZHeader=/^([\t ]*\*[\t ]+xyzfile[\t ]+)([+-]?\d+)([\t ]+)(\d+)([\t 
 function batchInput(m,name){return m?.request?.files.find(f=>f.name===name)}
 function batchReference(m,name){return m?.reference?.find(f=>f.name===name)?.content}
 function batchRememberGenerated(m){m.reference=m.request.files.filter(f=>/\.inp$/i.test(f.name)).map(f=>({...f}));m.stageName=m.request.stages[0]?.input}
+function batchAddResearchDraft(request,preset){
+ const stage=request.stages[0],source=request.files.find(f=>f.name===stage.source);
+ const parts=request.files.find(f=>f.name===stage.input).content.match(batchXYZHeader);
+ const m={request,name:source.name,xyz:source.content,original:request.label,preset,presetId:null,charge:Number(parts[2]),mult:Number(parts[4]),included:false,custom:true,autoEdited:false};
+ batchRememberGenerated(m);batchMolecules.push(m);batchEditing=m;
+}
+$('wizard-redox-build').onclick=async()=>{
+ const source=batchEditing;
+ if(!source||batchRequestBusy||batchImporting)return;
+ batchImporting=true;$('wizard-redox-build').disabled=true;
+ try{
+  const number=id=>{const value=$(id).valueAsNumber;if(!Number.isSafeInteger(value))throw Error('정수 Charge와 Multiplicity를 입력하세요.');return value;};
+  const jobs=await desktopAPI('research/redox-drafts',{name:filenameStem(source.original),xyz:source.xyz,mode:$('wizard-redox-mode').value,
+   functional:$('functional').value,basis:$('basis').value,solvation:$('solvmodel').value,solvent:$('solvent').value,
+   charge:number('wizard-redox-charge'),multiplicities:['wizard-redox-m0','wizard-redox-m1','wizard-redox-m2'].map(number)});
+  for(const job of jobs)batchAddResearchDraft(job,'전기화학 연구 초안');
+  batchRenderMolecules();batchSaveDraft();
+  batchMessage(jobs.length+'개 전자 상태 초안 생성 · 실행할 항목을 선택한 뒤 INP를 검토하세요.');
+ }catch(e){batchMessage(e.message,true);}
+ finally{batchImporting=false;$('wizard-redox-build').disabled=false;batchUpdateSelection();}
+};
 $('acceptance-drafts').onclick=async()=>{
  if(batchRequestBusy||batchImporting)return;
  batchImporting=true;$('acceptance-drafts').disabled=true;
@@ -1607,11 +1653,8 @@ $('acceptance-drafts').onclick=async()=>{
   const response=await desktopAPI('acceptance/plan'+($('acceptance-parallel').checked?'?parallel=1':''));
   let added=0;
   for(const request of response.jobs){
-   const source=request.files.find(f=>f.name===request.stages[0].source);
    if(batchMolecules.some(m=>m.request.acceptance===request.acceptance))continue;
-   const parts=request.files.find(f=>f.name===request.stages[0].input).content.match(batchXYZHeader);
-   const m={request,name:source.name,xyz:source.content,original:request.label,preset:'Windows 설치 검증',presetId:null,charge:Number(parts[2]),mult:Number(parts[4]),included:false,custom:true,autoEdited:false};
-   batchRememberGenerated(m);batchMolecules.push(m);batchEditing=m;added++;
+   batchAddResearchDraft(request,'Windows 설치 검증');added++;
   }
   if(added){batchRenderMolecules();batchSaveDraft();}
   batchMessage(response.engine.path+' · 검증 초안 '+added+'개 생성. 실행할 항목을 선택하고 INP를 검토하세요.');
@@ -2444,13 +2487,39 @@ function verticalTransferEstimate(donor,acceptor){
  return {donorEV,acceptorEV,differenceEV:acceptorEV-donorEV};
 }
 function populateTransferSelectors(){
- for(const id of ['batch-ent-donor','batch-ent-acceptor']){
+ for(const id of ['batch-ent-donor','batch-ent-acceptor','ground-redox-base','ground-redox-ion']){
   const select=$(id),old=select.value;
   select.replaceChildren(new Option('결과 선택',''),...batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key)).map(r=>new Option(r.label,r.key)));
   if([...select.options].some(o=>o.value===old))select.value=old;
  }
  $('batch-ent-result').textContent='';
+ $('ground-redox-result').textContent='';
 }
+for(const field of ['base','ion','mode','direction','electrode','absolute','source','standard','experiment']){
+ $('ground-redox-'+field).oninput=()=>{$('ground-redox-result').textContent='';};
+}
+$('ground-redox-run').onclick=async()=>{
+ const output=$('ground-redox-result'),value=field=>$('ground-redox-'+field).value.trim();
+ const snapshot=()=>['base','ion','mode','direction','electrode','absolute','source','standard','experiment'].map(value).join('\0');
+ const original=snapshot();
+ try{
+  const ref=field=>{const selected=value(field);if(!selected)throw Error('비교 표에서 결과를 선택하고 각 전자 상태를 지정하세요.');const [job,stage]=JSON.parse(selected);return {job,stage};};
+  const optional=field=>value(field)?Number(value(field)):undefined;
+  const r=await desktopAPI('research/redox',{neutral:ref('base'),changed:ref('ion'),mode:value('mode'),direction:value('direction'),
+   electrode:value('electrode'),referenceSource:value('source'),standardState:value('standard'),absoluteReferenceV:optional('absolute'),experimentalV:optional('experiment')});
+  if(original!==snapshot())return;
+  const method=r.Mode==='adiabatic'?'ΔG = G(변환 상태) − G(기준)':'ΔE = E(변환 상태) − E(기준)';
+  const lines=[method+' = '+r.DeltaEh.toFixed(8)+' Eh · '+r.DeltaEV.toFixed(5)+' eV · '+r.DeltaKcal.toFixed(3)+' kcal/mol'];
+  if(r.Temperature!=null)lines.push('OUT 온도 '+r.Temperature+' K');
+  if(r.PotentialV!=null){
+   const sign=r.Direction==='oxidation'?'+':'−';
+   lines.push('E = '+sign+'ΔG(eV)/e − Eₐᵦₛ(기준) = '+r.PotentialV.toFixed(4)+' V vs '+r.Electrode);
+   lines.push(['절대 전극전위 '+r.AbsoluteReferenceV+' V',r.Solvation,r.StandardState,r.ReferenceSource].join(' · '));
+   if(r.ErrorV!=null)lines.push('계산 − 실험 = '+r.ErrorV.toFixed(4)+' V');
+  }
+  output.textContent=[...lines,...r.Outputs,...r.Inputs].join('\n');
+ }catch(e){if(original===snapshot())output.textContent=e.message;}
+};
 $('batch-ent-donor').onchange=$('batch-ent-acceptor').onchange=()=>{$('batch-ent-result').textContent='';};
 $('batch-ent-check').onclick=()=>{
  const output=$('batch-ent-result');
