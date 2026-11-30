@@ -41,6 +41,7 @@ type QueueEntry struct {
 	WaitReason string `json:"waitReason,omitempty"`
 	Job     *Job       `json:"job"`
 	PreviousAttempts []Job `json:"previousAttempts,omitempty"`
+	AtomLabels map[string]map[string]atomLabel `json:"atomLabels,omitempty"`
 	ETA     etaView    `json:"eta"`
 	worker  *App
 	cancel  context.CancelFunc

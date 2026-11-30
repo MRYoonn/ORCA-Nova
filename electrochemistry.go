@@ -169,7 +169,7 @@ func redoxEnergy(req redoxAnalysisRequest, a, b researchStateEvidence) (redoxRes
 	return r, nil
 }
 
-func (q *JobQueue) researchEvidence(ref researchResultRef) (researchStateEvidence, error) {
+func (q *JobQueue) researchStage(ref researchResultRef) (QueueEntry, Stage, error) {
 	var e QueueEntry
 	var stage Stage
 	q.mu.Lock()
@@ -188,7 +188,7 @@ func (q *JobQueue) researchEvidence(ref researchResultRef) (researchStateEvidenc
 	}
 	q.mu.Unlock()
 	if stage.Input == "" || !safeName(stage.Input) || !safeName(stage.Source) || !safeName(stageStem(stage.Input)+".out") {
-		return researchStateEvidence{}, fmt.Errorf("완료된 Queue 단계를 선택하세요")
+		return QueueEntry{}, Stage{}, fmt.Errorf("완료된 Queue 단계를 선택하세요")
 	}
 	finished := false
 	for _, name := range e.Job.CompletedStages {
@@ -198,7 +198,15 @@ func (q *JobQueue) researchEvidence(ref researchResultRef) (researchStateEvidenc
 		}
 	}
 	if !finished {
-		return researchStateEvidence{}, fmt.Errorf("%s 단계의 완료 기록이 없습니다", stage.Input)
+		return QueueEntry{}, Stage{}, fmt.Errorf("%s 단계의 완료 기록이 없습니다", stage.Input)
+	}
+	return e, stage, nil
+}
+
+func (q *JobQueue) researchEvidence(ref researchResultRef) (researchStateEvidence, error) {
+	e, stage, err := q.researchStage(ref)
+	if err != nil {
+		return researchStateEvidence{}, err
 	}
 	var input, xyz []byte
 	for _, f := range e.Request.Files {
@@ -219,32 +227,10 @@ func (q *JobQueue) researchEvidence(ref researchResultRef) (researchStateEvidenc
 	if err != nil {
 		return researchStateEvidence{}, err
 	}
-	outputName := stageStem(stage.Input) + ".out"
-	outputPath := filepath.Join(e.Job.Folder, outputName)
-	out, err := os.Open(outputPath)
+	a, outputPath, err := readResearchOUT(e, stage, string(input))
 	if err != nil {
 		return researchStateEvidence{}, err
 	}
-	defer out.Close()
-	hash := sha256.New()
-	a, err := ParseOrcaOutput(io.TeeReader(out, hash), outputName, string(input))
-	if err != nil || !a.Found {
-		return researchStateEvidence{}, fmt.Errorf("%s OUT 근거를 읽을 수 없습니다", e.Label)
-	}
-	record, err := os.ReadFile(filepath.Join(e.Job.Folder, stage.Input+".artifacts.json"))
-	if err == nil {
-		var receipt stageArtifactReceipt
-		if err := json.Unmarshal(record, &receipt); err != nil {
-			return researchStateEvidence{}, err
-		}
-		expected := receipt.Outputs[outputName]
-		if receipt.Producer != "" && (receipt.Producer != stage.Input || !bytes.Equal(expected[:], hash.Sum(nil))) {
-			return researchStateEvidence{}, fmt.Errorf("%s OUT이 완료 단계의 기록과 다릅니다", e.Label)
-		}
-	} else if !os.IsNotExist(err) {
-		return researchStateEvidence{}, err
-	}
-
 	a.MolecularFormula = molecularFormula(string(xyz))
 	atoms, _, err := xyzGeometry(string(xyz))
 	if err != nil {
@@ -258,6 +244,36 @@ func (q *JobQueue) researchEvidence(ref researchResultRef) (researchStateEvidenc
 	}
 	a.Settings = redoxSettings(string(input))
 	return researchStateEvidence{OrcaAnalysis: a, GeometryDigest: digest, Composition: composition, Electrons: electrons, Output: outputPath, Input: filepath.Join(e.Job.Folder, stage.Input)}, nil
+}
+
+func readResearchOUT(e QueueEntry, stage Stage, input string) (OrcaAnalysis, string, error) {
+	outputName := stageStem(stage.Input) + ".out"
+	outputPath := filepath.Join(e.Job.Folder, outputName)
+	out, err := os.Open(outputPath)
+	if err != nil {
+		return OrcaAnalysis{}, "", err
+	}
+	defer out.Close()
+	hash := sha256.New()
+	a, err := ParseOrcaOutput(io.TeeReader(out, hash), outputName, input)
+	if err != nil || !a.Found {
+		return OrcaAnalysis{}, "", fmt.Errorf("%s OUT 근거를 읽을 수 없습니다", e.Label)
+	}
+	record, err := os.ReadFile(filepath.Join(e.Job.Folder, stage.Input+".artifacts.json"))
+	if err == nil {
+		var receipt stageArtifactReceipt
+		if err := json.Unmarshal(record, &receipt); err != nil {
+			return OrcaAnalysis{}, "", err
+		}
+		expected := receipt.Outputs[outputName]
+		if receipt.Producer != "" && (receipt.Producer != stage.Input || !bytes.Equal(expected[:], hash.Sum(nil))) {
+			return OrcaAnalysis{}, "", fmt.Errorf("%s OUT이 완료 단계의 기록과 다릅니다", e.Label)
+		}
+	} else if !os.IsNotExist(err) {
+		return OrcaAnalysis{}, "", err
+	}
+
+	return a, outputPath, nil
 }
 
 func (a *App) researchRedoxRoute(w http.ResponseWriter, r *http.Request) {

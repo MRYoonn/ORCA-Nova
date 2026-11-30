@@ -30,6 +30,20 @@ const fs=require('fs'),assert=require('assert');
   assert.equal(req.electronEh,0);assert.equal(req.standardState,'1 M');
   return route.fulfill({json:{PT:0.01,ETAfterPT:-0.075,ET:0.275,PTAfterET:-0.34,CPET:-0.065,Closure:0,BDFE:0.1,PKa:4.599676,Temperature:298.15,States:['reference.out','cation.out','dep.out','rad.out'],StandardState:'1 M',ReservoirSource:'UI fixture'}});
  }
+ if(u.pathname==='/api/research/atom-labels'){
+  const req=route.request().postDataJSON();
+  if(req.action==='inspect')return route.fulfill({json:{referenceAtoms:['O','H','H'],targetAtoms:['H','O','H'],referenceSHA:'ref',targetSHA:'target',candidates:[0,2],note:'후보가 여러 개입니다.'}});
+  if(req.action==='save'){
+   assert.equal(req.referenceIndex,1);assert.equal(req.targetIndex,2);assert.equal(req.targetSHA,'target');
+   return route.fulfill({json:{ok:true}});
+  }
+  assert.equal(req.scheme,'Loewdin');
+  return route.fulfill({json:[{Job:'Cation',Stage:'Opt',Element:'H',Index:2,Spin:-0.25,Charge:0.18,S2:0.751,Output:'cation.out',Status:'확인'}]});
+ }
+ if(u.pathname==='/api/results/xlsx'){
+  const matrix=route.request().postDataJSON();assert.equal(matrix[1][5],-0.25);
+  return route.fulfill({contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',body:'workbook fixture'});
+ }
  if(u.pathname==='/api/queue/results')return route.fulfill({json:{Stages:[{Stage:{name:'S0 Opt',source:'mol1.xyz'},Analysis:{Status:'Completed',Method:'PBE0 def2-SVP',Geometry:'mol1.xyz',Electronic:-100.123,Roots:[{Kind:'S',Root:1,EV:3.14},{Kind:'T',Root:1,EV:2.71}],Populations:{Mulliken:[{Index:4,Element:'C',Spin:0.125},{Index:5,Element:'N',Spin:-0.25}]}}},{Stage:{name:'Unrun stage',source:'first.xyz'},Analysis:{Status:'Not calculated'}}]}});
  if(u.pathname==='/api/queue/preflight'){
   const payload=route.request().postDataJSON();
@@ -377,5 +391,20 @@ const fs=require('fs'),assert=require('assert');
  await page.locator('#pcet-square-run').click();
  await page.waitForFunction(()=>$('pcet-square-result').textContent.includes('dep.out'));
  assert((await page.locator('#pcet-square-result').textContent()).includes('CPET ΔG  -40.788 kcal/mol'));
+ await page.getByText('원자 라벨 · Spin 및 Charge 비교',{exact:true}).click();
+ await page.locator('#atom-label-reference').selectOption({label:'Reference'});
+ await page.locator('#atom-label-target').selectOption({label:'Cation'});
+ await page.locator('#atom-label-ref-index').fill('1');
+ await page.locator('#atom-label-inspect').click();
+ await page.waitForFunction(()=>$('atom-label-note').textContent.includes('0 H, 2 H'));
+ await page.locator('#atom-label-name').fill('H1');await page.locator('#atom-label-target-index').fill('2');
+ page.once('dialog',d=>d.accept());await page.locator('#atom-label-save').click();
+ await page.waitForFunction(()=>$('atom-label-note').textContent.includes('저장했습니다'));
+ await page.locator('#atom-label-scheme').selectOption('Loewdin');await page.locator('#atom-label-compare').click();
+ await page.waitForFunction(()=>$('atom-label-rows').textContent.includes('-0.25'));
+ const bar=page.locator('#atom-label-plot rect').last();assert(Number(await bar.getAttribute('x'))<410);
+ for(const [id,filename] of Object.entries({csv:'orca_atom_labels.csv',xlsx:'orca_atom_labels.xlsx',svg:'orca_atom_spin.svg',png:'orca_atom_spin.png'})){
+  const [file]=await Promise.all([page.waitForEvent('download'),page.locator('#atom-label-'+id).click()]);assert.equal(file.suggestedFilename(),filename);
+ }
  assert.deepEqual(errors,[]);console.log('PASS browser: multi XYZ batch, deletion, transfers, parallel budget, live queue untouched and no JS errors');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});
