@@ -890,7 +890,8 @@ func revealFolder(path string) error {
 	if err!=nil{return err}
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd=exec.Command("explorer.exe", folder)
+		// Request a separate Explorer window rather than navigating an existing one.
+		cmd=exec.Command("explorer.exe", "/n,", folder)
 	} else {
 		cmd=exec.Command("xdg-open", folder)
 	}
