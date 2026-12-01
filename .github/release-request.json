@@ -1,9 +1,9 @@
 {
-  "tag": "v1.13.0",
+  "tag": "v1.13.1",
   "prerelease": false,
   "source": "approved-main-merge",
-  "summary": "User-approved stable publication after integrating RC.2 history (PR #61) and E5 reduction potential workflow; versioned Windows build and smoke test required before publication. Licensed ORCA calculations remain unverified.",
+  "summary": "User-approved stable patch for Batch dispersion/grid controls and M062X+D4 preflight rejection. Windows build e6a2ea2 passed; release smoke tests required. Licensed ORCA and separate browser regression execution unverified.",
   "release_type": "stable",
   "stable_release_blocked": false,
-  "previous_stable": "v1.11.0"
+  "previous_stable": "v1.13.0"
 }
