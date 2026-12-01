@@ -24,6 +24,24 @@ const xyz='3\nwater\nO 0 0 0\nH 0.757 0.586 0\nH -0.757 0.586 0\n';
   assert.deepEqual(await page.evaluate(()=>batchMolecules.map(x=>x.presetId)),['W2','A4','A4']);
   assert.deepEqual(await page.evaluate(()=>batchMolecules.map(x=>x.request.stages.length)),[2,1,1]);
   assert.equal(await page.evaluate(()=>active),'A4');
+  // Global A4 must never silently replace a selected W2 draft.
+  await page.evaluate(()=>{batchMolecules[0].selected=true;batchUpdateSelection()});
+  await page.locator('#batch-apply').click();
+  assert.equal(await page.evaluate(()=>batchMolecules[0].presetId),'W2');
+  await page.locator('.batch-bulk summary').click();
+  await page.locator('#batch-bulk-grid').selectOption('DEFGRID3');
+  await page.locator('#batch-bulk-preview').click();
+  await page.locator('#batch-review-confirm').click();
+  await page.waitForFunction(()=>batchMolecules[0].request.files.filter(f=>f.name.endsWith('.inp')).every(f=>f.content.includes('DEFGRID3')));
+  const preserved=await page.evaluate(()=>({preset:batchMolecules[0].presetId,stages:batchMolecules[0].request.stages,inputs:batchMolecules[0].request.files.filter(f=>f.name.endsWith('.inp')).map(f=>f.content)}));
+  assert.equal(preserved.preset,'W2');
+  assert.equal(preserved.stages.length,2);
+  assert(preserved.inputs[0].includes('* xyzfile 0 1'));
+  assert(preserved.inputs[1].includes('* xyzfile 0 3'));
+  assert(preserved.inputs[1].includes('SpinDens'));
+  assert.deepEqual(await page.evaluate(()=>batchMolecules.map(x=>x.presetId)),['W2','A4','A4']);
+  await page.evaluate(()=>{batchMolecules[0].selected=false;batchUpdateSelection()});
+
   await page.getByRole('button',{name:'dimer.xyz INP 열기',exact:true}).click();
   await page.locator('#batch-editor-preset').selectOption('A2');
   assert.deepEqual(await page.evaluate(()=>batchMolecules.map(x=>x.presetId)),['W2','A2','A4']);
