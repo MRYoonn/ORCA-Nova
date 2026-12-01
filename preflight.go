@@ -111,7 +111,8 @@ func preflight(req RunRequest) PreflightReport {
    artifacts[stem+".gbw"]=true
    if k["freq"]||k["anfreq"]||k["numfreq"]{artifacts[stem+".hess"]=true}
    if generated:=stageGeometry(st);generated!=""{artifacts[strings.ToLower(generated)]=true}
-   if k["m062x"]&&!k["defgrid3"]&&st.HAT!="" {
+   if k["m062x"]&&k["d4"] {bad(prefix+"M06-2X (M062X) / D4 조합은 ORCA 6에서 지원되지 않습니다. Dispersion을 None 또는 D3ZERO로 변경하세요.")}
+   if k["m062x"]&&!k["defgrid3"] {
     r.Warnings=append(r.Warnings,prefix+"M062X는 적분 격자에 민감합니다. DEFGRID3를 검토하세요.")
    }
    if duplicateORCAFunctional(inp) {bad(prefix+"Functional을 하나만 지정하세요.")}
