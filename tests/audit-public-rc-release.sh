@@ -21,7 +21,7 @@ jq -e --arg tag "$TAG" --arg commit "$EXPECTED_COMMIT" \
 jq -e --arg stable "$EXPECTED_STABLE" \
   '.tag_name == $stable and .prerelease == false' "$TMP/latest.json" >/dev/null
 
-jq -e '[.assets[].name] | sort == ["ORCA_Nova_Portable_Windows.zip","SHA256SUMS.txt"]' \
+jq -e '[.assets[].name] | contains(["ORCA_Nova_Portable_Windows.zip","SHA256SUMS.txt"])' \
   "$TMP/release.json" >/dev/null
 jq -e '.assets[] | select(.name == "ORCA_Nova_Portable_Windows.zip") | .size > 2000000' \
   "$TMP/release.json" >/dev/null
@@ -31,6 +31,15 @@ for file in ORCA_Nova_Portable_Windows.zip SHA256SUMS.txt; do
   curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
     --connect-timeout 25 --max-time 240 "$ROOT/$file" -o "$file"
 done
+
+if jq -e '.assets | any(.name == "WINDOWS_RELEASE_SMOKE.json")' "$TMP/release.json" >/dev/null; then
+  curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+    --connect-timeout 25 --max-time 180 "$ROOT/WINDOWS_RELEASE_SMOKE.json" -o WINDOWS_RELEASE_SMOKE.json
+  jq -e --arg version "${TAG#v}" \
+    '.version_expected == $version and .checksum_verified == true and
+     .backend_started == true and .native_webview_verified == true and .passed == true' \
+    WINDOWS_RELEASE_SMOKE.json >/dev/null
+fi
 
 sha256sum -c SHA256SUMS.txt
 unzip -tqq ORCA_Nova_Portable_Windows.zip

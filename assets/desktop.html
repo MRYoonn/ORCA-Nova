@@ -956,7 +956,7 @@ function desktopXYZStatus(){
  }
 }
 async function desktopAPI(path, data){
- const url='/api/'+path+'?session='+encodeURIComponent(desktopSession);
+ const url='/api/'+path+(path.includes('?')?'&':'?')+'session='+encodeURIComponent(desktopSession);
  let options={method:data===undefined?'GET':'POST',headers:{'X-ORCA-Session':desktopSession}};
  if(data!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(data)}
  const res=await fetch(url,options);let payload=await res.json();if(!res.ok)throw new Error(payload.error||'요청 실패');return payload;
@@ -1178,7 +1178,7 @@ function updateSingleFolder(job){
  if(label){label.textContent=job?.folder||'아직 생성된 단일 계산 결과 폴더가 없습니다.';label.title=job?.folder||'';}
 }
 $('desktop-reveal').addEventListener('click',openSingleResultFolder);
-document.getElementById('desktop-quit').addEventListener('click',async()=>{if(lastDesktopState?.job?.state==='running'){toast('진행 중인 계산을 중단한 뒤 종료하세요.');return}try{await desktopAPI('quit',{});window.close();document.body.innerHTML='<div style="font:18px sans-serif;color:white;background:#111;padding:40px">ORCA Nova가 종료됐어요. 이 창을 닫아주세요.</div>';}catch(e){desktopMessage(e.message,true)}});
+document.getElementById('desktop-quit').addEventListener('click',async()=>{if(lastDesktopState?.job?.state==='running'){toast('진행 중인 계산을 중단한 뒤 종료하세요.');return}try{if(!await batchPrepareClose())throw Error('Batch 초안을 저장할 수 없습니다.');await desktopAPI('quit',{});window.close();document.body.innerHTML='<div style="font:18px sans-serif;color:white;background:#111;padding:40px">ORCA Nova가 종료됐어요. 이 창을 닫아주세요.</div>';}catch(e){desktopMessage(e.message,true)}});
 $('desktop-clear-xyz').addEventListener('click',()=>{
  if(!xyzOriginal&&!desktopXYZ.size)return;
  if(!confirm('기본·추가 XYZ 등록을 모두 비울까요? 원본 파일과 이미 제출한 Queue는 유지됩니다.'))return;
@@ -1277,6 +1277,16 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 .batch-modified{font-size:10px;color:#ffce94}
 .batch-auto-edit{display:block;font-size:11px;color:#b7cde3;margin:5px 0}
 #batch-editor{display:block;width:100%;min-height:190px;resize:vertical;background:#0c1624;color:#e0efff;border:1px solid #45617a;border-radius:6px;padding:9px;font:12px/1.5 monospace;tab-size:2}
+#batch-molecules{resize:vertical;height:240px;min-height:90px;max-height:65vh}
+.batch-code{display:grid;grid-template-columns:auto minmax(0,1fr);background:#0c1624;border:1px solid #45617a;border-radius:6px;margin-top:6px}
+.batch-code-body{position:relative;min-width:0}
+#batch-editor,#batch-highlight,#batch-line-numbers{font:12px/18px monospace;padding:8px;tab-size:2;margin:0;box-sizing:border-box}
+#batch-editor{position:relative;min-height:190px;resize:vertical;color:transparent;caret-color:#fff;background:transparent;border:0}
+#batch-editor::selection{background:#3d657a99;color:transparent}
+#batch-highlight,#batch-line-numbers{white-space:pre;overflow:hidden;pointer-events:none}
+#batch-highlight{position:absolute;inset:0;color:#d8e7f4}
+#batch-line-numbers{height:190px;color:#819bb5;text-align:right;border-right:1px solid #344c63}
+.inp-keyword{color:#a8dcff}.inp-directive{color:#f1bd83}.inp-comment{color:#829bb1}
 .batch-editor-footer{margin:5px 0 0}
 .batch-review-dialog{width:min(900px,92vw);max-height:88vh;padding:16px;border:1px solid #45617a;border-radius:10px;background:#142337;color:#dfecf9}
 .batch-review-dialog::backdrop{background:#000a}
@@ -1290,6 +1300,10 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 </style>
 <section class="batch-panel" id="batch-panel" aria-label="Batch Calculation">
 <h2>Batch / Queue</h2>
+<details><summary>Windows ORCA 설치 검증</summary>
+ <p class="batch-note">저장한 ORCA 경로로 공개 물 분자와 산소 분자의 점검 초안을 생성합니다. 초안을 실행 대상으로 선택한 뒤 최종 INP를 승인하세요. 결과 폴더의 ORCA_ACCEPTANCE.json에 OUT에서 읽은 엔진 버전과 점검 결과를 저장합니다.</p>
+ <div class="batch-controls"><label><input type="checkbox" id="acceptance-parallel"> PAL2 병렬 점검 포함 (MPI 필요)</label><button class="btn small ghost" type="button" id="acceptance-drafts">검증 초안 만들기</button></div>
+</details>
 <div class="batch-drop" id="batch-drop">
  <label class="btn small ghost" for="batch-files">＋ XYZ / INP 불러오기</label>
  <input id="batch-files" type="file" multiple accept=".xyz,.inp" hidden>
@@ -1329,7 +1343,35 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
     <label>Multiplicity <input class="control" id="batch-editor-mult" type="number" min="1" step="1"></label>
    </div>
    <label class="batch-auto-edit"><input type="checkbox" id="batch-editor-auto"> 이 분자의 편집 INP에 Auto PAL/MaxCore 적용</label>
-   <textarea id="batch-editor" aria-label="선택 단계 INP 편집" spellcheck="false"></textarea>
+   <details><summary>연구 마법사 · 1전자 산화·환원</summary>
+    <p class="batch-note">이 분자의 원본 XYZ와 Calculate의 Functional, Basis Set, Solvation 설정을 사용합니다. 기준·산화·환원 상태의 초안은 실행 대상에서 제외된 상태로 생성됩니다.</p>
+    <div class="batch-controls"><label>계산 <select class="control" id="wizard-redox-mode"><option value="adiabatic">Adiabatic · Opt/Freq</option><option value="vertical">Vertical · 고정 XYZ</option></select></label>
+     <label>기준 Charge <input class="control" id="wizard-redox-charge" type="number" step="1" value="0"></label>
+     <label>기준 Multiplicity <input class="control" id="wizard-redox-m0" type="number" min="1" step="1" value="1"></label>
+     <label>산화 Multiplicity <input class="control" id="wizard-redox-m1" type="number" min="1" step="1" value="2"></label>
+     <label>환원 Multiplicity <input class="control" id="wizard-redox-m2" type="number" min="1" step="1" value="2"></label>
+     <button class="btn small ghost" id="wizard-redox-build" type="button">전자 상태 초안 만들기</button></div>
+   </details>
+   <details><summary>이 Job의 참조 파일</summary>
+    <label>GBW / Hessian / CUBE <input id="batch-reference-files" type="file" accept=".gbw,.hess,.cube" multiple></label>
+    <p class="batch-note">등록한 참조는 Job 폴더로 복사합니다. INP에는 파일명만 사용하세요. 최종 승인 화면에서 SHA-256을 확인할 수 있습니다.</p>
+    <div id="batch-reference-list"></div>
+   </details>
+   <div class="batch-controls">
+    <button class="btn small ghost" id="batch-undo" type="button">실행 취소</button>
+    <button class="btn small ghost" id="batch-redo" type="button">다시 실행</button>
+    <button class="btn small ghost" id="batch-duplicate" type="button">분자·계산 복제</button>
+   </div>
+   <details><summary>INP 검색 및 치환</summary><div class="batch-controls">
+    <input class="control" id="batch-find" aria-label="검색어" placeholder="검색어">
+    <input class="control" id="batch-replacement" aria-label="치환 문자열" placeholder="치환 문자열">
+    <button class="btn small ghost" id="batch-find-next">다음 찾기</button>
+    <button class="btn small ghost" id="batch-replace">선택 치환</button>
+   </div></details>
+   <div class="batch-code">
+    <pre id="batch-line-numbers" aria-hidden="true"></pre>
+    <div class="batch-code-body"><pre id="batch-highlight" aria-hidden="true"></pre><textarea id="batch-editor" aria-label="선택 단계 INP 편집" spellcheck="false" wrap="off"></textarea></div>
+   </div>
    <div class="batch-controls batch-editor-footer">
     <span id="batch-editor-info" class="batch-note" aria-live="polite"></span>
     <button id="batch-editor-3d" class="btn small ghost">3D 미리보기</button>
@@ -1341,6 +1383,7 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 <dialog id="batch-review-dialog" class="batch-review-dialog" aria-labelledby="batch-review-title">
  <h3 id="batch-review-title"></h3>
  <p class="batch-note" id="batch-review-summary"></p>
+ <details id="batch-review-references" hidden><summary>원본 및 참조 파일 SHA-256</summary><pre class="batch-status" id="batch-review-digests"></pre></details>
  <pre class="batch-status" id="batch-review-warnings" hidden></pre>
  <label for="batch-review-stage">분자 / 단계</label>
  <select class="control" id="batch-review-stage"></select>
@@ -1370,7 +1413,33 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 <div class="batch-budget-note" id="batch-budget-note">현재 INP 기준으로 병렬 계산에 필요한 CPU/RAM 예산을 표시합니다.</div>
 <div class="batch-controls"><label><input id="batch-append" type="checkbox" style="width:auto"> 기존 Queue에 추가</label><button class="btn small ghost" id="batch-check">전체 Preflight</button><button class="btn primary" id="batch-start">▶ 최종 INP 검토</button><button class="btn small ghost" id="batch-pause">대기 작업 보류</button><button class="btn small ghost" id="batch-resume">대기 작업 재개</button><button class="btn small danger" id="batch-stop">■ 전체 중단</button><button class="btn small ghost" id="batch-csv" data-help="원본 OUT를 검증해 생성한 전체 Batch CSV를 내려받아요. 각 단계의 수렴, Energy(Eh), S₁/T₁ Vertical(kcal/mol·eV), Spin과 누락 항목을 포함해요.">↓ 전체 CSV</button><button class="btn small ghost" id="batch-txt" data-help="분자·단계별 계산 상태, Electronic/Gibbs/Enthalpy, Frequency, Vertical S₁/T₁과 원자별 Spin을 한글 설명과 함께 TXT로 저장해요.">↓ 전체 TXT</button></div>
 <pre id="batch-status" class="batch-status" role="status">XYZ 파일을 등록하세요. 실제 ORCA 6.x 실행 결과와 Mock 검증은 구분됩니다.</pre>
-<div class="batch-controls"><label>작업 상태 <select class="control" id="queue-filter"><option value="all">전체</option><option value="active">대기 / 실행</option><option value="completed">완료</option><option value="failed">실패 / 중단</option></select></label><input class="control" type="search" id="queue-search" placeholder="Job 이름 검색" aria-label="Job 이름 검색" style="min-width:150px"></div><div class="batch-note" id="batch-queue-info">Job Queue · 아직 등록된 작업 없음</div>
+<div class="batch-controls"><label>작업 상태 <select class="control" id="queue-filter"><option value="all">전체</option><option value="active">대기 / 실행</option><option value="completed">완료</option><option value="failed">실패 / 중단</option></select></label><input class="control" type="search" id="queue-search" placeholder="Job / 프로젝트 / 태그 검색" aria-label="Job 이름 검색" style="min-width:150px"></div><dialog id="queue-project-dialog" class="batch-review-dialog" aria-labelledby="queue-project-heading">
+ <h3 id="queue-project-heading">작업 프로젝트 정보</h3>
+ <div class="batch-controls"><label>프로젝트 <input class="control" id="queue-project-name" maxlength="120"></label><label>태그 <input class="control" id="queue-project-tags" maxlength="240"></label>
+ <label><input type="checkbox" id="queue-project-favorite"> 즐겨찾기</label></div>
+ <label>계산 메모 <textarea class="control" id="queue-project-note" maxlength="2000" style="width:100%;min-height:80px"></textarea></label>
+ <div id="queue-project-error" role="status"></div>
+ <div class="batch-controls"><button class="btn small ghost" id="queue-project-close" type="button">닫기</button><button class="btn small primary" id="queue-project-save" type="button">저장</button></div>
+</dialog><div class="batch-controls">
+ <button id="queue-release-selected" class="btn small ghost" disabled>선택 작업 보류 해제</button>
+ <button id="queue-cancel-selected" class="btn small ghost" disabled>선택 작업 취소</button>
+ <button id="queue-duplicate-selected" class="btn small ghost" disabled>선택 작업 초안 복제</button>
+ <button id="queue-remove-selected" class="btn small ghost" disabled>선택 종료 기록 삭제</button>
+ <button id="queue-retry-failed" class="btn small ghost" disabled>실패 작업 일괄 재시작</button>
+</div>
+<dialog id="queue-diagnosis-dialog" class="batch-review-dialog" aria-labelledby="queue-diagnosis-title">
+ <h3 id="queue-diagnosis-title">실패 진단 및 복구</h3>
+ <pre class="batch-status" id="queue-diagnosis-text" style="max-height:44vh" role="status"></pre>
+ <div class="batch-controls"><button id="queue-diagnosis-close" class="btn ghost" type="button">닫기</button><button id="queue-diagnosis-copy" class="btn primary" type="button">수정용 초안 복제</button></div>
+</dialog>
+<dialog id="queue-restart-dialog" class="batch-review-dialog" aria-labelledby="queue-restart-title">
+ <h3 id="queue-restart-title">시작 단계 지정</h3>
+ <p class="batch-note">검증된 선행 단계는 새 실행 폴더에 복사됩니다. 원래 결과 폴더는 보존됩니다.</p>
+ <label>시작 단계 <select id="queue-restart-stage" class="control"></select></label>
+ <div id="queue-restart-error" role="status"></div>
+ <div class="batch-controls"><button id="queue-restart-close" class="btn ghost" type="button">닫기</button><button id="queue-restart-confirm" class="btn primary" type="button">재시작</button></div>
+</dialog>
+<div class="batch-note" id="batch-queue-info">Job Queue · 아직 등록된 작업 없음</div>
 <div class="batch-controls" aria-label="Queue 작업 기록 정리">
 <button class="btn small ghost" id="batch-clear-failed-jobs" title="실패·중단·취소 기록만 목록에서 제거합니다.">실패·중단 기록 삭제</button>
 <button class="btn small ghost" id="batch-clear-completed-jobs" title="완료된 작업 기록만 목록에서 제거합니다.">완료 기록 삭제</button>
@@ -1384,6 +1453,118 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 <div class="batch-note">Vertical 값은 TD-DFT Root 1의 excitation energy이며 kcal/mol 우선, eV를 병기합니다. Electronic Energy (Eh) 및 서로 다른 Geometry 사이의 Adiabatic 에너지와 구분합니다. 이 표는 Adiabatic 값을 자동 추정하지 않습니다.</div>
 <div class="batch-table-wrap"><table class="batch-table" id="batch-comparison-table"><thead><tr><th>Molecule / 단계</th><th>Status</th><th>Method / Geometry</th><th>Electronic (Eh)</th><th>Vertical S₁ (kcal/mol; eV)</th><th>Vertical T₁ (kcal/mol; eV)</th><th>Spin A (electrons)</th><th>Spin B (electrons)</th></tr></thead><tbody id="batch-comparison-body"><tr><td colspan="8">Not calculated · 결과 새로고침을 선택하세요.</td></tr></tbody></table></div>
 <div class="batch-note" id="batch-comparison-status" role="status"></div>
+<details id="batch-relative"><summary>선택 결과의 상대 에너지</summary>
+ <div class="batch-controls">
+  <input class="control" id="batch-relative-search" type="search" aria-label="비교 결과 검색" placeholder="결과 검색">
+  <label>비교량 <select class="control" id="batch-relative-metric"><option value="Electronic">Electronic</option><option value="Gibbs">Gibbs</option><option value="Enthalpy">Enthalpy</option><option value="ZPE">ZPE</option></select></label>
+  <label>에너지 단위 <select class="control" id="batch-relative-unit"><option>kcal/mol</option><option>kJ/mol</option><option>Eh</option><option>eV</option></select></label>
+  <button class="btn small ghost" id="batch-relative-sort" type="button">값으로 정렬</button>
+ </div>
+ <details><summary>비교 항목 및 내보내기</summary><div class="batch-controls" id="batch-relative-fields"></div>
+  <div class="batch-controls"><button class="btn small ghost" id="batch-relative-csv">선택 CSV</button>
+  <button class="btn small ghost" id="batch-relative-xlsx">선택 Excel</button>
+  <button class="btn small ghost" id="batch-relative-txt">선택 TXT</button>
+  <button class="btn small ghost" id="batch-relative-md">선택 Markdown</button>
+  <button class="btn small ghost" id="batch-relative-copy">표 복사</button></div>
+ </details>
+ <div class="batch-table-wrap"><table class="batch-table"><thead><tr id="batch-relative-head"></tr></thead><tbody id="batch-relative-body"></tbody></table></div>
+ <details><summary>원자 라벨 · Spin 및 Charge 비교</summary>
+  <p class="batch-note">비교 표에서 계산을 선택하세요. 기준 원자와 대상 원자의 0-based ORCA 번호를 확인해 같은 화학적 라벨을 저장합니다. 결합 그래프는 후보를 추천합니다.</p>
+  <div class="batch-controls">
+   <label>기준 결과 <select class="control" id="atom-label-reference"></select></label>
+   <label>기준 ORCA index <input class="control" id="atom-label-ref-index" type="number" min="0" step="1"></label>
+   <label>대상 결과 <select class="control" id="atom-label-target"></select></label>
+   <label>대상 ORCA index <input class="control" id="atom-label-target-index" type="number" min="0" step="1"></label>
+   <label>라벨 <input class="control" id="atom-label-name" maxlength="24" placeholder="C2 또는 N3"></label>
+   <button class="btn small ghost" id="atom-label-inspect" type="button">구조·후보 확인</button>
+   <button class="btn small ghost" id="atom-label-save" type="button" disabled>확인한 매핑 저장</button>
+  </div>
+  <pre class="batch-status" id="atom-label-note" role="status"></pre>
+  <div class="batch-controls"><label>Population <select class="control" id="atom-label-scheme"><option>Mulliken</option><option value="Loewdin">Löwdin</option></select></label>
+   <button class="btn small ghost" id="atom-label-compare" type="button">라벨 비교</button>
+   <button class="btn small ghost" id="atom-label-csv" type="button" disabled>CSV</button>
+   <button class="btn small ghost" id="atom-label-xlsx" type="button" disabled>Excel</button>
+   <button class="btn small ghost" id="atom-label-svg" type="button" disabled>SVG</button>
+   <button class="btn small ghost" id="atom-label-png" type="button" disabled>PNG</button>
+  </div>
+  <div class="batch-table-wrap"><table class="batch-table"><thead><tr id="atom-label-head"></tr></thead><tbody id="atom-label-rows"></tbody></table></div>
+  <div id="atom-label-plot"></div>
+ </details>
+ <div class="batch-controls"><button class="btn small ghost" id="batch-reaction-run" type="button">반응 에너지 계산</button><span class="batch-note">선택한 결과에 반응물은 음수, 생성물은 양수 계수를 입력하세요.</span></div>
+ <pre id="batch-reaction-result" class="batch-status" role="status"></pre>
+ <details><summary>전기화학 · 실제 OUT 산화·환원 분석</summary>
+  <p class="batch-note">같은 시작 XYZ와 계산 수준의 완료 결과를 선택하세요. Vertical은 고정 구조 전자에너지 차이, Adiabatic은 최적화 최소점의 같은 온도 Gibbs 에너지 차이를 사용합니다.</p>
+  <div class="batch-controls"><label>기준 상태 <select class="control" id="ground-redox-base"></select></label>
+   <label>산화·환원 상태 <select class="control" id="ground-redox-ion"></select></label>
+   <label>에너지 <select class="control" id="ground-redox-mode"><option value="adiabatic">Adiabatic Gibbs</option><option value="vertical">Vertical electronic</option></select></label>
+   <label>반응 <select class="control" id="ground-redox-direction"><option value="oxidation">산화</option><option value="reduction">환원</option></select></label></div>
+  <details><summary>용액 전위 및 실험값 비교</summary>
+   <p class="batch-note">공통 용매·온도·표준상태와 전자 자유에너지 기준에 맞는 절대 전극전위를 입력하세요. 실험값에도 같은 기준을 적용하세요.</p>
+   <div class="batch-controls"><label>기준 전극 <input class="control" id="ground-redox-electrode" placeholder="Fc⁺/Fc, SCE 또는 SHE"></label>
+    <label>절대 전극전위 (V) <input class="control" id="ground-redox-absolute" type="number" step="any"></label>
+    <label>절대 전위 출처 <input class="control" id="ground-redox-source"></label><label>표준상태 <input class="control" id="ground-redox-standard"></label>
+    <label>실험 전위 (V) <input class="control" id="ground-redox-experiment" type="number" step="any"></label></div>
+  </details>
+  <button class="btn small ghost" id="ground-redox-run" type="button">저장된 결과로 계산</button>
+  <pre class="batch-status" id="ground-redox-result" role="status"></pre>
+ </details>
+ <details><summary>Energy Transfer · Vertical T₁</summary>
+  <div class="batch-controls"><label>Donor <select class="control" id="batch-ent-donor"></select></label><label>Acceptor <select class="control" id="batch-ent-acceptor"></select></label>
+  <button class="btn small ghost" type="button" id="batch-ent-check">T₁ 비교</button></div>
+  <pre class="batch-status" id="batch-ent-result" role="status"></pre>
+ </details>
+ <details><summary>Photoredox · Excited-state 전위 환산</summary>
+  <div class="batch-controls"><label>Ground Eox, V <input class="control" type="number" step="any" id="redox-ox"></label>
+   <label>Ground Ered, V <input class="control" type="number" step="any" id="redox-red"></label>
+   <label>E₀₀, eV <input class="control" type="number" step="any" min="0" id="redox-e00"></label>
+  </div>
+  <div class="batch-controls"><label>Solvent <input class="control" id="redox-solvent"></label>
+   <label>공통 기준 전극 <input class="control" id="redox-reference" placeholder="SCE, Fc⁺/Fc, SHE"></label>
+   <label>전위 출처 <input class="control" id="redox-ground-source"></label>
+   <label>E₀₀ 출처·방법 <input class="control" id="redox-source" placeholder="실험 0–0 또는 계산 방법"></label>
+   <button class="btn small ghost" type="button" id="redox-check">환산</button>
+  </div>
+  <p class="batch-note">같은 용매와 기준 전극의 1전자 전위를 입력하세요. 두 전위 중 하나만 입력해도 됩니다.</p>
+  <pre id="redox-result" class="batch-status" role="status"></pre>
+ </details>
+ <details><summary>PCET · BDFE 추정 및 Proton Transfer</summary>
+  <div class="batch-controls">
+   <label>pKa(X–H) <input class="control" type="number" step="any" id="pcet-pka"></label>
+   <label>pKa(BH⁺) <input class="control" type="number" step="any" id="pcet-base"></label>
+   <label>E°(X•/X⁻), V <input class="control" type="number" step="any" id="pcet-e"></label>
+   <label>C<sub>G</sub>, kcal/mol <input class="control" type="number" step="any" id="pcet-c"></label>
+   <label>Temperature, K <input class="control" type="number" step="any" min="1" id="pcet-temp"></label>
+  </div>
+  <div class="batch-controls">
+   <label>Solvent <input class="control" id="pcet-solvent"></label>
+   <label>기준 전극 <input class="control" id="pcet-reference"></label>
+   <label>pKa, E° 및 C<sub>G</sub> 출처 <input class="control" id="pcet-source"></label>
+   <button class="btn small ghost" id="pcet-calculate" type="button">계산</button>
+  </div>
+  <small class="batch-note">위 값의 용매, 온도 및 기준 전극을 동일하게 맞추세요. PT 계산은 pKa(BH⁺)가 있는 경우 표시됩니다.</small>
+  <pre class="batch-status" id="pcet-result" role="status"></pre>
+ </details>
+ <details><summary>PCET · 실제 OUT 사각 사이클</summary>
+  <p class="batch-note">같은 계산 수준의 네 최소점을 지정하고 공통 용매, 온도, 표준상태의 저장고 자유에너지를 입력하세요. 대상 결합과 구조 대응은 직접 확인하세요.</p>
+  <div class="batch-controls">
+   <label>X–H <select class="control" id="pcet-square-xh"></select></label>
+   <label>산화 X–H <select class="control" id="pcet-square-ox"></select></label>
+   <label>탈양성자화 X <select class="control" id="pcet-square-dep"></select></label>
+   <label>탈수소 라디칼 X <select class="control" id="pcet-square-rad"></select></label>
+  </div>
+  <div class="batch-controls">
+   <label>H⁺ 자유에너지 (Eh) <input class="control" id="pcet-square-proton" type="number" step="any"></label>
+   <label>e⁻ 자유에너지 (Eh) <input class="control" id="pcet-square-electron" type="number" step="any"></label>
+   <label>H· 자유에너지 (Eh, BDFE용) <input class="control" id="pcet-square-h" type="number" step="any"></label>
+   <label>표준상태 <input class="control" id="pcet-square-standard"></label>
+   <label>저장고 자유에너지 출처 <input class="control" id="pcet-square-source"></label>
+   <button class="btn small ghost" id="pcet-square-run" type="button">사각 사이클 계산</button>
+  </div>
+  <pre class="batch-status" id="pcet-square-result" role="status"></pre>
+ </details>
+
+</details>
+
 </details>
 
 </section>
@@ -1391,26 +1572,36 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
 // Batch imports are isolated from the single-molecule editor. Only explicit
 // Apply/Charge/Multiplicity actions regenerate a molecule's captured request.
 const batchMolecules=[];
-let batchDraftRevision=0,batchDraftSaved=0,batchDraftTimer,batchDraftSaving=false;
+let batchDraftRevision=0,batchDraftSaved=0,batchDraftTimer,batchDraftSaving=null;
 function batchSaveDraft(){
  batchDraftRevision++;
  $('batch-draft-state').textContent='초안 저장 중…';
  clearTimeout(batchDraftTimer);batchDraftTimer=setTimeout(batchFlushDraft,180);
 }
 async function batchFlushDraft(){
- if(batchDraftSaving||batchDraftRevision===batchDraftSaved)return;
- batchDraftSaving=true;
+ if(batchDraftSaving)return batchDraftSaving;
+ if(batchDraftRevision===batchDraftSaved)return true;
  const revision=batchDraftRevision;
  const molecules=batchMolecules.map(({marker,xyz,...data})=>data);
- try{
-  await desktopAPI('queue/draft',{molecules});
-  batchDraftSaved=revision;
-  if(revision===batchDraftRevision)$('batch-draft-state').textContent='초안 저장됨';
- }catch(e){$('batch-draft-state').textContent='초안 저장 실패 · '+e.message;}
- finally{
-  batchDraftSaving=false;
-  if(revision!==batchDraftRevision)batchFlushDraft();
+ batchDraftSaving=(async()=>{
+  try{
+   await desktopAPI('queue/draft',{molecules});
+   batchDraftSaved=revision;
+   if(revision===batchDraftRevision)$('batch-draft-state').textContent='초안 저장됨';
+   return true;
+  }catch(e){$('batch-draft-state').textContent='초안 저장 실패 · '+e.message;return false;}
+ })();
+ const ok=await batchDraftSaving;
+ batchDraftSaving=null;
+ if(ok&&revision!==batchDraftRevision)return batchFlushDraft();
+ return ok;
+}
+async function batchPrepareClose(){
+ clearTimeout(batchDraftTimer);
+ while(batchDraftRevision!==batchDraftSaved){
+  if(!await batchFlushDraft())return false;
  }
+ return true;
 }
 async function batchRestoreDraft(){
  try{
@@ -1485,11 +1676,48 @@ function batchCapture(m){
   m.request={label:filenameStem(m.name)+'_'+active,files:[...files].map(([name,content])=>({name,content})),stages:jobs};m.preset=calc(active).name;batchRememberGenerated(m);
  }finally{loadedXYZ=saved.loadedXYZ;xyzOriginal=saved.xyzOriginal;xyzAtomCount=saved.xyzAtomCount;activeStage=saved.activeStage;active=saved.active;$('charge').value=saved.charge;$('mult').value=saved.mult;}
 }
-let batchEditing=null;
+let batchEditing=null,batchSelectionAnchor=null;
 const batchXYZHeader=/^([\t ]*\*[\t ]+xyzfile[\t ]+)([+-]?\d+)([\t ]+)(\d+)([\t ]+)(\S+)/im;
 function batchInput(m,name){return m?.request?.files.find(f=>f.name===name)}
 function batchReference(m,name){return m?.reference?.find(f=>f.name===name)?.content}
 function batchRememberGenerated(m){m.reference=m.request.files.filter(f=>/\.inp$/i.test(f.name)).map(f=>({...f}));m.stageName=m.request.stages[0]?.input}
+function batchAddResearchDraft(request,preset){
+ const stage=request.stages[0],source=request.files.find(f=>f.name===stage.source);
+ const parts=request.files.find(f=>f.name===stage.input).content.match(batchXYZHeader);
+ const m={request,name:source.name,xyz:source.content,original:request.label,preset,presetId:null,charge:Number(parts[2]),mult:Number(parts[4]),included:false,custom:true,autoEdited:false};
+ batchRememberGenerated(m);batchMolecules.push(m);batchEditing=m;
+}
+$('wizard-redox-build').onclick=async()=>{
+ const source=batchEditing;
+ if(!source||batchRequestBusy||batchImporting)return;
+ batchImporting=true;$('wizard-redox-build').disabled=true;
+ try{
+  const number=id=>{const value=$(id).valueAsNumber;if(!Number.isSafeInteger(value))throw Error('정수 Charge와 Multiplicity를 입력하세요.');return value;};
+  const jobs=await desktopAPI('research/redox-drafts',{name:filenameStem(source.original),xyz:source.xyz,mode:$('wizard-redox-mode').value,
+   functional:$('functional').value,basis:$('basis').value,solvation:$('solvmodel').value,solvent:$('solvent').value,
+   charge:number('wizard-redox-charge'),multiplicities:['wizard-redox-m0','wizard-redox-m1','wizard-redox-m2'].map(number)});
+  for(const job of jobs)batchAddResearchDraft(job,'전기화학 연구 초안');
+  batchRenderMolecules();batchSaveDraft();
+  batchMessage(jobs.length+'개 전자 상태 초안 생성 · 실행할 항목을 선택한 뒤 INP를 검토하세요.');
+ }catch(e){batchMessage(e.message,true);}
+ finally{batchImporting=false;$('wizard-redox-build').disabled=false;batchUpdateSelection();}
+};
+$('acceptance-drafts').onclick=async()=>{
+ if(batchRequestBusy||batchImporting)return;
+ batchImporting=true;$('acceptance-drafts').disabled=true;
+ try{
+  await desktopConfig();
+  const response=await desktopAPI('acceptance/plan'+($('acceptance-parallel').checked?'?parallel=1':''));
+  let added=0;
+  for(const request of response.jobs){
+   if(batchMolecules.some(m=>m.request.acceptance===request.acceptance))continue;
+   batchAddResearchDraft(request,'Windows 설치 검증');added++;
+  }
+  if(added){batchRenderMolecules();batchSaveDraft();}
+  batchMessage(response.engine.path+' · 검증 초안 '+added+'개 생성. 실행할 항목을 선택하고 INP를 검토하세요.');
+ }catch(e){batchMessage(e.message,true);}
+ finally{batchImporting=false;$('acceptance-drafts').disabled=false;batchUpdateSelection();}
+};
 function batchMarkModified(m){
  m.custom=true;
  $('batch-modified').hidden=false;
@@ -1512,7 +1740,14 @@ function batchRenderMolecules(){
   open.append(document.createTextNode(m.original));
   const info=document.createElement('small');info.append(document.createTextNode((m.presetId||'Imported')+' · '));
   m.marker=document.createElement('span');m.marker.textContent=m.custom?'Modified':'자동 생성';info.append(m.marker);
-  open.append(info);open.onclick=()=>{batchEditing=m;batchRenderMolecules()};
+  open.append(info);open.onclick=event=>{
+   if(event.shiftKey&&batchMolecules.includes(batchSelectionAnchor)){
+    const a=batchMolecules.indexOf(batchSelectionAnchor),b=batchMolecules.indexOf(m);
+    for(const item of batchMolecules.slice(Math.min(a,b),Math.max(a,b)+1))item.selected=true;
+   }else if(event.ctrlKey||event.metaKey){m.selected=!m.selected;batchSelectionAnchor=m;}
+   else batchSelectionAnchor=m;
+   batchEditing=m;batchRenderMolecules();
+  };
   row.append(selected,included,open);list.append(row);
  }
  batchRenderEditor();batchUpdateSelection();batchUpdateBudget();
@@ -1527,11 +1762,47 @@ function batchRenderEditor(){
  stages.replaceChildren(...m.request.stages.map((st,i)=>new Option((i+1)+' · '+st.name,st.input)));
  if(!batchInput(m,m.stageName))m.stageName=stages.options[0]?.value;
  stages.value=m.stageName;
+ batchRenderReferences(m);
  batchRenderStage();
 }
+const batchReferenceExt=/\.(gbw|hess|cube)$/i;
+function batchRenderReferences(m){
+ const list=$('batch-reference-list');list.replaceChildren();
+ for(const f of m.request.files.filter(file=>batchReferenceExt.test(file.name))){
+  const row=document.createElement('div'),remove=document.createElement('button');
+  remove.type='button';remove.className='btn small ghost';remove.textContent='제거';remove.setAttribute('aria-label',f.name+' 제거');
+  remove.onclick=()=>{
+   if(batchRequestBusy||batchImporting)return;
+   m.request.files=m.request.files.filter(file=>file!==f);
+   batchRenderReferences(m);batchSaveDraft();
+  };
+  row.append(document.createTextNode(f.name+' '),remove);list.append(row);
+ }
+}
+$('batch-reference-files').onchange=async e=>{
+ const input=e.currentTarget,m=batchEditing,files=[...input.files];input.value='';
+ if(!files.length||!m||batchRequestBusy||batchImporting)return;
+ batchImporting=true;
+ try{
+  const names=new Set(m.request.files.map(f=>f.name.toLowerCase())),attachments=[];
+  for(const file of files){
+   const key=file.name.toLowerCase();
+   if(!batchReferenceExt.test(key)||!desktopSafe(file.name)||!file.size||file.size>4*1024*1024||names.has(key))throw Error(file.name+' · 파일 이름, 크기 또는 중복 여부를 확인하세요.');
+   names.add(key);
+   const data=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error(file.name+'을 읽을 수 없습니다.'));reader.readAsDataURL(file);
+   });
+   attachments.push({name:file.name,content:'',data});
+  }
+  if(!batchMolecules.includes(m))return;
+  m.request.files.push(...attachments);m.custom=true;
+  batchRenderMolecules();batchSaveDraft();
+ }catch(error){batchMessage(error.message,true);}
+ finally{batchImporting=false;batchUpdateSelection();}
+};
 function batchRenderStage(){
  const m=batchEditing,f=batchInput(m,m.stageName),expected=batchReference(m,m.stageName)||f.content;
- $('batch-editor').value=f.content;
+ $('batch-editor').value=f.content;batchPaintInput();batchHistoryButtons();
  const state=expected.match(batchXYZHeader);
  $('batch-editor-charge').value=state?.[2]??'';
  $('batch-editor-mult').value=state?.[4]??'';
@@ -1539,13 +1810,95 @@ function batchRenderStage(){
  $('batch-editor-auto').disabled=!m.custom;
  batchStageInfo();
 }
+const batchElements=('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og').toLowerCase().split(' ');
 function batchStageInfo(){
  const m=batchEditing,f=batchInput(m,m.stageName),actual=f.content.match(batchXYZHeader);
- const expected=batchReference(m,f.name)?.match(batchXYZHeader);
- const mismatch=expected&&actual&&(Number(expected[2])!==Number(actual[2])||Number(expected[4])!==Number(actual[4]));
- $('batch-editor-info').textContent=f.name+(m.custom?' · 편집 반영됨':'')+
-  (mismatch?` · INP Charge ${actual[2]} / Multiplicity ${actual[4]} (설정과 다름)`:'');
+ const expected=batchReference(m,f.name),notes=[];
+ if(expected&&batchScientificSignature(expected)!==batchScientificSignature(f.content))notes.push('단계 설정과 INP가 다릅니다');
+ if(!actual)notes.push('* xyzfile 줄을 확인하세요');
+ else{
+  const stage=m.request.stages.find(s=>s.input===f.name),visited=new Set();
+  let source=actual[6].replace(/^["']|["']$/g,'');
+  while(source&&!batchInput(m,source)&&!visited.has(source)){
+   visited.add(source);source=m.request.stages.find(s=>stageOutputName(s)===source)?.source;
+  }
+  const xyz=batchInput(m,source)?.content;
+  if(xyz){
+   const n=parseXYZ(xyz),symbols=xyz.trim().split(/\r?\n/).slice(2,2+n).map(line=>batchElements.indexOf(line.trim().split(/\s+/)[0].toLowerCase())+1);
+   if(n&&symbols.length===n&&symbols.every(Boolean)){
+    const electrons=symbols.reduce((a,b)=>a+b,0)-Number(actual[2]),mult=Number(actual[4]);
+    if(electrons<=0||mult<1||mult>electrons+1||(electrons+mult)%2!==1)notes.push(electrons+' 전자 / Multiplicity '+mult+' 불일치');
+    else notes.push(electrons+' 전자 · Multiplicity '+mult);
+   }
+  }
+  if(source&&stage&&actual[6].replace(/^["']|["']$/g,'')!==stage.source)notes.push('단계 XYZ 참조와 INP가 다릅니다');
+ }
+ $('batch-editor-info').textContent=[f.name,...notes].join(' · ');
 }
+const batchHistory=new WeakMap(),batchEditor=$('batch-editor');
+function batchHistoryButtons(){
+ const history=batchHistory.get(batchInput(batchEditing,batchEditing.stageName));
+ $('batch-undo').disabled=!history?.undo.length;$('batch-redo').disabled=!history?.redo.length;
+}
+function batchPaintInput(){
+ const lines=batchEditor.value.split('\n');
+ $('batch-line-numbers').textContent=lines.map((_,i)=>i+1).join('\n')+'\n';
+ $('batch-highlight').innerHTML=lines.map(line=>{
+  const at=line.indexOf('#'),body=at<0?line:line.slice(0,at),comment=at<0?'':line.slice(at);
+  const kind=/^\s*!/.test(body)?'inp-keyword':/^\s*[%*]/.test(body)?'inp-directive':'';
+  return (kind?'<span class="'+kind+'">'+esc(body)+'</span>':esc(body))+(comment?'<span class="inp-comment">'+esc(comment)+'</span>':'');
+ }).join('\n')+'\n';
+ batchEditor.onscroll();
+}
+batchEditor.onscroll=()=>{
+ $('batch-highlight').scrollTop=batchEditor.scrollTop;$('batch-highlight').scrollLeft=batchEditor.scrollLeft;
+ $('batch-line-numbers').scrollTop=batchEditor.scrollTop;
+};
+new ResizeObserver(()=>{
+ $('batch-line-numbers').style.height=batchEditor.offsetHeight+'px';batchEditor.onscroll();
+}).observe(batchEditor);
+function batchWriteEditor(historyAction=''){
+ const m=batchEditing,f=batchInput(m,m.stageName);
+ if(f.content===batchEditor.value)return;
+ const h=batchHistory.get(f)||{undo:[],redo:[],time:0};
+ if(!historyAction){
+  const now=Date.now();
+  if(now-h.time>500||!h.undo.length){h.undo.push(f.content);if(h.undo.length>12)h.undo.shift();}
+  h.time=now;h.redo=[];
+ }
+ batchHistory.set(f,h);f.content=batchEditor.value;batchMarkModified(m);$('batch-editor-auto').disabled=false;
+ $('batch-editor-auto').checked=!!m.autoEdited;batchStageInfo();batchUpdateBudget();batchSaveDraft();
+ batchPaintInput();batchHistoryButtons();
+}
+function batchMoveHistory(direction){
+ const f=batchInput(batchEditing,batchEditing.stageName),h=batchHistory.get(f);
+ if(!h?.[direction].length)return;
+ h[direction==='undo'?'redo':'undo'].push(f.content);h.time=0;
+ batchEditor.value=h[direction].pop();batchWriteEditor(direction);batchEditor.focus();
+}
+$('batch-undo').onclick=()=>batchMoveHistory('undo');$('batch-redo').onclick=()=>batchMoveHistory('redo');
+batchEditor.onkeydown=event=>{
+ if(!(event.ctrlKey||event.metaKey)||!['z','y'].includes(event.key.toLowerCase()))return;
+ event.preventDefault();batchMoveHistory(event.shiftKey||event.key.toLowerCase()==='y'?'redo':'undo');
+};
+$('batch-find-next').onclick=()=>{
+ const word=$('batch-find').value;if(!word)return;
+ const at=batchEditor.value.indexOf(word,batchEditor.selectionEnd),next=at<0?batchEditor.value.indexOf(word):at;
+ if(next<0){batchMessage('INP에서 검색어를 찾지 못했습니다.');return;}
+ batchEditor.focus();batchEditor.setSelectionRange(next,next+word.length);
+};
+$('batch-replace').onclick=()=>{
+ const word=$('batch-find').value;
+ if(!word||batchEditor.value.slice(batchEditor.selectionStart,batchEditor.selectionEnd)!==word){$('batch-find-next').click();return;}
+ batchEditor.setRangeText($('batch-replacement').value,batchEditor.selectionStart,batchEditor.selectionEnd,'end');batchWriteEditor();batchEditor.focus();
+};
+$('batch-duplicate').onclick=()=>{
+ const {marker,...original}=batchEditing,copy=structuredClone(original);
+ let index=2;
+ while(batchMolecules.some(m=>m.request.label===original.request.label+'_copy'+index))index++;
+ copy.original=original.original+' · 복제 '+index;copy.request.label=original.request.label+'_copy'+index;copy.selected=false;copy.included=false;
+ batchMolecules.push(copy);batchEditing=copy;batchRenderMolecules();batchSaveDraft();
+};
 const batchPreset=$('batch-editor-preset');
 batchPreset.add(new Option('Imported INP','__imported__',true));batchPreset.options[0].disabled=true;
 for(const group of GROUPS){
@@ -1564,11 +1917,7 @@ batchPreset.onchange=()=>{
  m.presetId=id;batchCapture(m);m.custom=false;m.autoEdited=false;batchRenderMolecules();batchSaveDraft();
 };
 $('batch-editor-stage').onchange=e=>{batchEditing.stageName=e.target.value;batchRenderStage();batchSaveDraft()};
-$('batch-editor').oninput=e=>{
- const m=batchEditing,f=batchInput(m,m.stageName);
- f.content=e.target.value;batchMarkModified(m);$('batch-editor-auto').disabled=false;
- $('batch-editor-auto').checked=!!m.autoEdited;batchStageInfo();batchUpdateBudget();batchSaveDraft();
-};
+batchEditor.oninput=()=>batchWriteEditor();
 $('batch-editor-auto').onchange=e=>{batchEditing.autoEdited=e.target.checked;batchUpdateBudget();batchSaveDraft()};
 function batchSetState(key,value){
  const m=batchEditing,f=batchInput(m,m.stageName),expected=m.reference.find(x=>x.name===f.name);
@@ -1704,10 +2053,13 @@ function batchCheckLines(result){
 }
 const batchReviewDialog=$('batch-review-dialog');
 function batchReview(options){
- const {title,summary,warnings,rows,compare,confirmLabel}=options;
+ const {title,summary,warnings,rows,compare,confirmLabel,digests=[]}=options;
  if(!rows.length)throw Error('검토할 INP가 없습니다.');
  $('batch-review-title').textContent=title;
  $('batch-review-summary').textContent=summary;
+ $('batch-review-references').hidden=!digests.length;
+ $('batch-review-references').open=false;
+ $('batch-review-digests').textContent=digests.join('\n');
  $('batch-review-warnings').textContent=warnings.join('\n');
  $('batch-review-warnings').hidden=!warnings.length;
  $('batch-review-before-pane').hidden=!compare;
@@ -1850,7 +2202,7 @@ function batchPreviewRows(preview,molecules){
      ?` · Charge / Multiplicity 설정 ${exp[2]} / ${exp[4]} → INP ${act[2]} / ${act[4]}`:'';
     warnings.push(label+' · 프리셋/개별 설정과 최종 INP 다름'+state);
    }
-   rows.push({label,after:final.content});
+   rows.push({label,before:m?.recoveryOriginal?.find(f=>f.name===final.name)?.content??expected,after:final.content});
   }
  });
  return {rows,warnings};
@@ -1859,6 +2211,7 @@ async function batchSubmit(start){
  if(batchRequestBusy||batchImporting||batchReviewDialog.open)return;
  batchRequestBusy=true;$('batch-start').disabled=true;$('batch-check').disabled=true;batchUpdateSelection();
  try{
+  if(start)await desktopConfig();
   const payload=structuredClone(batchPayload()), fingerprint=JSON.stringify(payload);
   const molecules=batchMolecules.filter(m=>m.included);
   const result=await desktopAPI('queue/preflight',payload);
@@ -1866,13 +2219,15 @@ async function batchSubmit(start){
   if(!start)return;
   if(!Array.isArray(result.preview))throw Error('백엔드에서 최종 INP를 받지 못했습니다.');
   const {rows,warnings}=batchPreviewRows(result.preview,molecules);
+  const digests=result.preview.flatMap(job=>(job.references||[]).map(f=>job.label+' · '+f.name+' · '+f.sha256));
+  if(result.engine)digests.unshift('ORCA · '+result.engine.path+' · '+result.engine.sha256);
+  if(result.engineError)warnings.push(result.engineError);
   for(const report of result.reports||[])warnings.push(...(report.errors||[]),...(report.warnings||[]));
   const canRun=result.ok&&result.approval;
   const confirmed=await batchReview({title:'실행 직전 최종 INP',summary:batchAllocationLines(result)||payload.jobs.length+'개 Job',
-   warnings,rows,compare:false,confirmLabel:canRun?(warnings.length?'차이를 확인하고 실행':'승인한 INP로 실행'):null});
+   warnings,rows,digests,compare:molecules.some(m=>!!m.recoveryOriginal),confirmLabel:canRun?(warnings.length?'차이를 확인하고 실행':'승인한 INP로 실행'):null});
   if(!confirmed||!canRun)return;
   if(JSON.stringify(batchPayload())!==fingerprint)throw Error('Batch 초안 또는 예산이 변경됐습니다. 최종 INP를 다시 확인하세요.');
-  await desktopConfig();
   const applied=await desktopAPI('queue',{...payload,approval:result.approval});
   batchMessage(payload.jobs.length+'개 Job을 Queue에 등록했습니다.'+(batchAllocationLines(applied)?'\n'+batchAllocationLines(applied):''));await batchPoll();
  }catch(e){batchMessage(e.message,true)}
@@ -1930,13 +2285,133 @@ function updateCompletedFolders(jobs){
  path.title=chosen?.job.folder||'';
  quick.textContent='완료된 Batch 결과 ('+complete.length+')';
 }
+function openQueueProject(job){
+ const p=job.project||{},dialog=$('queue-project-dialog'),save=$('queue-project-save');
+ $('queue-project-heading').textContent=(job.label||job.id)+' · 프로젝트 정보';
+ $('queue-project-name').value=p.name||'';$('queue-project-tags').value=p.tags||'';
+ $('queue-project-note').value=p.note||'';$('queue-project-favorite').checked=!!p.favorite;
+ $('queue-project-error').textContent='';
+ save.onclick=async()=>{
+  save.disabled=true;
+  try{
+   await desktopAPI('queue/project',{id:job.id,project:{name:$('queue-project-name').value,tags:$('queue-project-tags').value,note:$('queue-project-note').value,favorite:$('queue-project-favorite').checked}});
+   dialog.close();await batchPoll();
+  }catch(e){$('queue-project-error').textContent=e.message;}
+  finally{save.disabled=false;}
+ };
+ dialog.showModal();
+}
+$('queue-project-close').onclick=()=>$('queue-project-dialog').close();
+const queueSelected=new Set(),queueTerminal=['Failed','Cancelled','Interrupted','Completed'];
+function canCopyQueueDraft(job){
+ const req=job.request;
+ return !!req?.stages?.length&&!req.hatMapping&&!req.stages.some(stage=>stage.hat);
+}
+function queueUpdateSelection(jobs){
+ const ids=new Set(jobs.map(j=>j.id));for(const id of queueSelected){if(!ids.has(id))queueSelected.delete(id);}
+ const selected=jobs.filter(j=>queueSelected.has(j.id));
+ $('queue-release-selected').disabled=!selected.some(j=>j.state==='Pending'&&j.held);
+ $('queue-cancel-selected').disabled=!selected.some(j=>['Pending','Running'].includes(j.state));
+ $('queue-duplicate-selected').disabled=!selected.some(canCopyQueueDraft);
+ $('queue-remove-selected').disabled=!selected.some(j=>queueTerminal.includes(j.state));
+ $('queue-retry-failed').disabled=!jobs.some(j=>j.state==='Failed');
+}
+async function queueActMany(action,filter,confirmation){
+ const jobs=(batchQueueState?.jobs||[]).filter(filter);
+ if(!jobs.length||!confirm(jobs.length+'개 · '+confirmation))return;
+ const errors=[];
+ let completed=0;
+ for(const job of jobs){
+  try{await desktopAPI('queue/action',{id:job.id,action});completed++;}
+  catch(e){errors.push((job.label||job.id)+' · '+e.message);}
+ }
+ await batchPoll();
+ batchMessage(completed+'개 작업 처리'+(errors.length?'\n'+errors.join('\n'):''),!!errors.length);
+}
+$('queue-release-selected').onclick=()=>queueActMany('release',j=>queueSelected.has(j.id)&&j.state==='Pending'&&j.held,'보류를 해제할까요?');
+$('queue-cancel-selected').onclick=()=>queueActMany('cancel',j=>queueSelected.has(j.id)&&['Pending','Running'].includes(j.state),'선택 작업을 취소할까요?');
+$('queue-duplicate-selected').onclick=()=>{
+ const selected=(batchQueueState?.jobs||[]).filter(j=>queueSelected.has(j.id));
+ try{copyQueueDrafts(selected);}catch(e){batchMessage(e.message,true);}
+};
+$('queue-remove-selected').onclick=()=>queueActMany('remove',j=>queueSelected.has(j.id)&&queueTerminal.includes(j.state),'선택 기록을 삭제할까요? 기존 결과 파일은 보존됩니다.');
+$('queue-retry-failed').onclick=()=>queueActMany('retry',j=>j.state==='Failed','실패 작업을 새 폴더에서 재시작할까요?');
+function openQueueRestart(job){
+ const stages=job.request?.stages||[],done=job.job?.completedStages||[],select=$('queue-restart-stage');
+ const dialog=$('queue-restart-dialog'),button=$('queue-restart-confirm'),error=$('queue-restart-error');
+ let prefix=0;while(prefix<stages.length&&done[prefix]===stages[prefix].input)prefix++;
+ select.replaceChildren(...stages.slice(0,prefix+1).map((stage,i)=>new Option((i+1)+' · '+stage.name,stage.input)));
+ if(select.options.length)select.selectedIndex=select.options.length-1;
+ error.textContent='';button.disabled=!select.options.length;
+ button.onclick=async()=>{
+  button.disabled=true;
+  try{await desktopAPI('queue/action',{id:job.id,action:'retry',from:select.value});dialog.close();await batchPoll();}
+  catch(e){error.textContent=e.message;}
+  finally{button.disabled=false;}
+ };
+ dialog.showModal();
+}
+$('queue-restart-close').onclick=()=>$('queue-restart-dialog').close();
+function createQueueDraft(job,labels,recovery){
+ if(!canCopyQueueDraft(job))throw Error('이 작업은 전용 Workflow에서 다시 구성하세요.');
+ const req=structuredClone(job.request),first=req.stages[0];
+ delete req.hatRestart;
+ const source=req.files?.find(file=>file.name===first.source),input=req.files?.find(file=>file.name===first.input);
+ const state=input?.content?.match(batchXYZHeader);
+ if(!source||!state)throw Error('등록된 첫 단계 INP와 XYZ를 확인하세요.');
+ const basis=(job.label||job.id)+(recovery?'_retry':'_copy');
+ let i=2;
+ while(labels.has(basis+i))i++;
+ req.label=basis+i;labels.add(req.label);
+ const draft={request:req,name:source.name,xyz:source.content,original:req.label,preset:recovery?'복구 초안':'복제 초안',presetId:null,
+  charge:Number(state[2]),mult:Number(state[4]),included:false,selected:false,custom:true,autoEdited:false};
+ batchRememberGenerated(draft);
+ if(recovery)draft.recoveryOriginal=structuredClone(draft.reference);
+ return draft;
+}
+function copyQueueDrafts(jobs,recovery=false){
+ if(batchRequestBusy||batchImporting)throw Error('현재 Batch 입력 처리 완료 후 다시 시도하세요.');
+ const labels=new Set(batchMolecules.map(m=>m.request.label)),drafts=[],errors=[];
+ for(const job of jobs){
+  try{drafts.push(createQueueDraft(job,labels,recovery));}
+  catch(e){errors.push((job.label||job.id)+' · '+e.message);}
+ }
+ if(drafts.length){
+  batchMolecules.push(...drafts);batchEditing=drafts.at(-1);batchRenderMolecules();batchSaveDraft();
+ }
+ const message=drafts.length+'개 독립 초안을 만들었습니다. 실행에 포함한 뒤 최종 INP를 검토하세요.';
+ if(!drafts.length&&errors.length)throw Error(errors.join('\n'));
+ batchMessage(message+(errors.length?'\n'+errors.join('\n'):''),!!errors.length);
+}
+async function openQueueDiagnosis(job){
+ const dialog=$('queue-diagnosis-dialog'),out=$('queue-diagnosis-text'),button=$('queue-diagnosis-copy');
+ $('queue-diagnosis-title').textContent=(job.label||job.id)+' · 실패 진단';out.textContent=job.job?.message||'저장된 오류 보고서를 확인합니다.';
+ button.disabled=!canCopyQueueDraft(job);
+ button.onclick=()=>{try{copyQueueDrafts([job],true);dialog.close();}catch(e){out.textContent=e.message;}};
+ dialog.showModal();
+ const current=button.onclick;
+ try{
+  const response=await fetch('/api/queue/diagnosis?id='+encodeURIComponent(job.id)+'&session='+encodeURIComponent(desktopSession));
+  if(response.ok&&dialog.open&&button.onclick===current)out.textContent=await response.text();
+ }catch(e){if(dialog.open&&button.onclick===current)out.textContent+=(out.textContent?'\n':'')+'오류 보고서 읽기 실패 · '+e.message;}
+}
+$('queue-diagnosis-close').onclick=()=>$('queue-diagnosis-dialog').close();
 function renderQueueRows(jobs,paused){
   const filter=$('queue-filter').value,query=$('queue-search').value.trim().toLowerCase();
-  const selected=jobs.filter(j=>(filter==='all'||(filter==='active'&&['Pending','Running'].includes(j.state))||(filter==='completed'&&j.state==='Completed')||(filter==='failed'&&['Failed','Interrupted','Cancelled'].includes(j.state)))&&(!query||String(j.label||j.request?.label||j.id).toLowerCase().includes(query)));
+  const selected=jobs.filter(j=>(filter==='all'||(filter==='active'&&['Pending','Running'].includes(j.state))||(filter==='completed'&&j.state==='Completed')||(filter==='failed'&&['Failed','Interrupted','Cancelled'].includes(j.state)))&&(!query||[j.label||j.request?.label||j.id,j.project?.name,j.project?.tags,j.project?.note].join(' ').toLowerCase().includes(query)));
+  queueUpdateSelection(jobs);
   const body=$('batch-queue');body.replaceChildren();
   for(const j of selected){
    const row=document.createElement('tr'),cells=Array.from({length:5},()=>document.createElement('td'));row.append(...cells);
-   cells[0].textContent=j.label||j.request?.label||j.id;
+   const select=document.createElement('input');select.type='checkbox';select.checked=queueSelected.has(j.id);
+   select.setAttribute('aria-label',(j.label||j.id)+' Queue 선택');
+   select.onchange=()=>{if(select.checked)queueSelected.add(j.id);else queueSelected.delete(j.id);queueUpdateSelection(jobs)};
+   cells[0].append(select,document.createTextNode(' '+(j.label||j.request?.label||j.id)));
+   const metadata=document.createElement('small');
+   metadata.textContent=[j.project?.favorite?'★':'',j.project?.name,j.project?.tags].filter(Boolean).join(' · ');
+   if(metadata.textContent)cells[0].append(metadata);
+   const project=document.createElement('button');project.type='button';project.className='btn small ghost';
+   project.textContent='프로젝트 정보';project.onclick=()=>openQueueProject(j);cells[4].append(project);
    const folder=document.createElement('small');folder.textContent=j.job?.folder||'실행 폴더 준비 중';cells[0].append(folder);
    const state=document.createElement('span');state.className='batch-state';state.textContent=j.state+(j.held?' · 보류':'');cells[1].append(state);
    const stage=document.createElement('small');stage.textContent=j.job?.stageName?`${(j.job.stageIndex||0)+1}/${j.job.stageCount||j.request?.stages?.length||'?'} · ${j.job.stageName}`:j.request?.stages?.map(s=>s.name).join(' → ')||'';cells[1].append(stage);
@@ -1952,8 +2427,22 @@ function renderQueueRows(jobs,paused){
    const button=(text,action)=>{const b=document.createElement('button');b.className='btn small ghost';b.textContent=text;b.onclick=()=>batchAction(action,j.id);cells[4].append(b)};
    if(j.state==='Pending'){button(j.held?'보류 해제':'보류',j.held?'release':'hold');button('↑','up');button('↓','down');button('취소','cancel');}
    if(j.state==='Running')button('중단','cancel');
-   if(['Failed','Cancelled','Interrupted'].includes(j.state))button('재시작','retry');
+   if(['Failed','Cancelled','Interrupted'].includes(j.state)){
+    button('재시작','retry');
+    if(j.state==='Failed'){
+     const diagnosis=document.createElement('button');diagnosis.type='button';diagnosis.className='btn small ghost';diagnosis.textContent='실패 진단';
+     diagnosis.onclick=()=>openQueueDiagnosis(j);cells[4].append(diagnosis);
+    }
+    if(j.request?.stages?.length>1){
+     const from=document.createElement('button');from.type='button';from.className='btn small ghost';
+     from.textContent='시작 단계 지정';from.onclick=()=>openQueueRestart(j);cells[4].append(from);
+    }
+   }
    if(['Failed','Cancelled','Interrupted','Completed'].includes(j.state))button('기록 삭제','remove');
+   if(canCopyQueueDraft(j)){
+    const duplicate=document.createElement('button');duplicate.type='button';duplicate.className='btn small ghost';duplicate.textContent='초안 복제';
+    duplicate.onclick=()=>{try{copyQueueDrafts([j]);}catch(e){batchMessage(e.message,true);}};cells[4].append(duplicate);
+   }
    if(j.job?.folder){const b=document.createElement('button');b.type='button';b.className='btn small folder-open queue-folder-open';b.textContent='📁 결과 폴더 열기';b.setAttribute('aria-label',(j.label||j.id)+' 결과 폴더 열기');b.title=j.job.folder;b.onclick=()=>openBatchResultFolder(j.id);cells[0].append(b);
     const copy=document.createElement('button');copy.type='button';copy.className='btn small ghost queue-folder-copy';copy.textContent='경로 복사';copy.setAttribute('aria-label',(j.label||j.id)+' 결과 폴더 경로 복사');copy.onclick=()=>copyText(j.job.folder);cells[0].append(copy);
    }
@@ -2000,6 +2489,377 @@ $('batch-pause').onclick=()=>batchAction('pause');$('batch-resume').onclick=()=>
 $('batch-csv').onclick=async()=>{try{const r=await fetch('/api/queue/export?session='+encodeURIComponent(desktopSession));if(!r.ok)throw Error('CSV를 읽지 못했습니다.');download('batch_results.csv',await r.text(),'text/csv;charset=utf-8')}catch(e){batchMessage(e.message,true)}};
 $('batch-txt').onclick=async()=>{try{const r=await fetch('/api/queue/export?format=txt&session='+encodeURIComponent(desktopSession));if(!r.ok)throw Error('TXT 보고서를 읽지 못했습니다.');download('batch_summary.txt',await r.text(),'text/plain;charset=utf-8')}catch(e){batchMessage(e.message,true)}};
 let batchComparisonRows=[],batchCompareBusy=false;
+let batchRelativeRows=[],batchRelativeRef='',batchRelativeSorted=false;
+const batchRelativeSelected=new Set();
+const researchEnergyUnits={'Eh':1,'eV':27.211386245988,'kcal/mol':627.5094740631,'kJ/mol':2625.4996394799};
+function comparableEnergy(a,metric){
+ return a.Status==='Completed'&&a.Normal&&a.SCFConverged&&Number.isFinite(a[metric]);
+}
+function relativeEnergy(a,b,metric){
+ if(!a.MolecularFormula||!b.MolecularFormula||a.MolecularFormula!==b.MolecularFormula||
+    !a.Multiplicity||a.Multiplicity!==b.Multiplicity||a.Charge!==b.Charge)return '조성 또는 전자 상태 확인 필요';
+ if(!a.Settings||a.Settings!==b.Settings)return '계산 설정 불일치';
+ if(['Gibbs','Enthalpy'].includes(metric)&&(!a.Temperature||a.Temperature!==b.Temperature))return '온도 불일치 또는 누락';
+ if(!comparableEnergy(a,metric)||!comparableEnergy(b,metric))return '값 또는 수렴 근거 없음';
+ return a[metric]-b[metric];
+}
+const batchReactionCoefficients=new Map();
+function reactionDifference(terms,metric){
+ if(!terms.some(t=>t.coefficient<0)||!terms.some(t=>t.coefficient>0))throw Error('반응물과 생성물을 각각 지정하세요.');
+ const reference=terms[0].analysis,atoms=new Map();
+ let charge=0,value=0;
+ for(const {analysis:a,coefficient:n} of terms){
+  if(!Number.isSafeInteger(n)||!n||Math.abs(n)>100)throw Error('반응 계수는 절댓값 1–100의 정수를 사용하세요.');
+  if(!a.Settings||a.Settings!==reference.Settings)throw Error('반응 항의 계산 설정이 일치해야 합니다.');
+  if(!Number.isInteger(a.Charge)||!Number.isInteger(a.Multiplicity)||a.Multiplicity<1||!comparableEnergy(a,metric))throw Error('반응 항에 전자 상태, 수렴 또는 에너지 근거가 없습니다.');
+  if(['Gibbs','Enthalpy'].includes(metric)&&(!a.Temperature||a.Temperature!==reference.Temperature))throw Error('같은 온도의 열화학 데이터가 필요합니다.');
+  const formula=a.MolecularFormula||'',parts=[...formula.matchAll(/([A-Z][a-z]?)([1-9][0-9]*)?/g)];
+  if(!parts.length||parts.map(p=>p[0]).join('')!==formula)throw Error('반응 항에 검증된 분자식이 필요합니다.');
+  for(const [,symbol,count] of parts)atoms.set(symbol,(atoms.get(symbol)||0)+n*Number(count||1));
+  charge+=n*a.Charge;value+=n*a[metric];
+ }
+ if(charge||[...atoms.values()].some(Boolean))throw Error('반응식의 원자 수 또는 총 전하가 보존되지 않습니다.');
+ return value;
+}
+$('batch-reaction-run').onclick=()=>{
+ const output=$('batch-reaction-result'),metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value;
+ const terms=batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key)&&batchReactionCoefficients.has(r.key))
+  .map(r=>({...r,coefficient:batchReactionCoefficients.get(r.key)}));
+ try{
+  const delta=reactionDifference(terms,metric);
+  output.textContent=metric+' Δ = Σ(계수 × 에너지) = '+(delta*researchEnergyUnits[unit]).toFixed(6)+' '+unit+
+   '\n'+terms.map(t=>t.coefficient+' × '+t.label+' · '+t.analysis.Filename).join('\n')+
+   '\n전자 상태의 결합 및 반응 경로는 별도 확인이 필요합니다. 표준상태·저주파 보정값은 적용하지 않습니다.';
+ }catch(e){output.textContent=e.message;}
+};
+function verticalTransferEstimate(donor,acceptor){
+ if(!donor.Settings||donor.Settings!==acceptor.Settings)throw Error('같은 계산 설정의 Vertical T₁ 출력이 필요합니다.');
+ const energy=a=>{
+  if(a.Status!=='Completed'||!a.Normal||!a.SCFConverged||a.Multiplicity!==1||a.Charge!==0)throw Error('수렴이 확인된 중성 Singlet 기준 상태의 출력이 필요합니다.');
+  const roots=(a.Roots||[]).filter(r=>r.Root===1&&['t','triplet'].includes(String(r.Kind).toLowerCase()));
+  if(roots.length!==1||!Number.isFinite(roots[0].EV)||roots[0].EV<=0)throw Error('명시적인 Vertical T₁ 에너지를 확인할 수 없습니다.');
+  return roots[0].EV;
+ };
+ const donorEV=energy(donor),acceptorEV=energy(acceptor);
+ return {donorEV,acceptorEV,differenceEV:acceptorEV-donorEV};
+}
+function populateTransferSelectors(){
+ for(const id of ['batch-ent-donor','batch-ent-acceptor','ground-redox-base','ground-redox-ion','pcet-square-xh','pcet-square-ox','pcet-square-dep','pcet-square-rad','atom-label-reference','atom-label-target']){
+  const select=$(id),old=select.value;
+  select.replaceChildren(new Option('결과 선택',''),...batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key)).map(r=>new Option(r.label,r.key)));
+  if([...select.options].some(o=>o.value===old))select.value=old;
+ }
+ $('batch-ent-result').textContent='';
+ $('ground-redox-result').textContent='';
+ $('pcet-square-result').textContent='';
+ clearAtomComparison();
+}
+function selectedResearchResult(selected){
+ if(!selected)throw Error('비교 표에서 결과를 선택하고 각 전자 상태를 지정하세요.');
+ const [job,stage]=JSON.parse(selected);return {job,stage};
+}
+let atomLabelReview=null,atomLabelTable=[],atomLabelPlot=null;
+function clearAtomComparison(){
+ atomLabelTable=[];atomLabelPlot=null;
+ $('atom-label-head').replaceChildren();$('atom-label-rows').replaceChildren();$('atom-label-plot').replaceChildren();
+ for(const format of ['csv','xlsx','svg','png'])$('atom-label-'+format).disabled=true;
+}
+function atomMappingPair(){
+ const selected=id=>selectedResearchResult($('atom-label-'+id).value);
+ const referenceIndex=$('atom-label-ref-index').valueAsNumber;
+ if(!Number.isSafeInteger(referenceIndex)||referenceIndex<0)throw Error('기준 ORCA index를 확인하세요.');
+ return {reference:selected('reference'),target:selected('target'),referenceIndex};
+}
+for(const name of ['reference','target','ref-index'])$('atom-label-'+name).oninput=()=>{
+ atomLabelReview=null;$('atom-label-save').disabled=true;$('atom-label-note').textContent='';
+};
+for(const name of ['name','scheme'])$('atom-label-'+name).oninput=clearAtomComparison;
+$('atom-label-inspect').onclick=async()=>{
+ const note=$('atom-label-note');
+ try{
+  const pair=atomMappingPair();
+  const evidence=await desktopAPI('research/atom-labels',{action:'inspect',...pair});
+  if(JSON.stringify(pair)!==JSON.stringify(atomMappingPair()))return;
+  atomLabelReview={pair,evidence};$('atom-label-save').disabled=false;
+  const symbol=evidence.referenceAtoms[pair.referenceIndex];
+  const candidates=(evidence.candidates||[]).map(i=>i+' '+evidence.targetAtoms[i]);
+  note.textContent='기준 원자 '+pair.referenceIndex+' '+(symbol||'없음')+' · 후보 '+(candidates.join(', ')||'없음')+'\n'+evidence.note;
+ }catch(e){atomLabelReview=null;$('atom-label-save').disabled=true;note.textContent=e.message;}
+};
+$('atom-label-save').onclick=async()=>{
+ const note=$('atom-label-note');
+ try{
+  if(!atomLabelReview||JSON.stringify(atomLabelReview.pair)!==JSON.stringify(atomMappingPair()))throw Error('현재 조합의 구조를 다시 확인하세요.');
+  const {pair,evidence}=atomLabelReview,label=$('atom-label-name').value.trim(),targetIndex=$('atom-label-target-index').valueAsNumber;
+  if(!label||!Number.isSafeInteger(targetIndex)||!evidence.targetAtoms[targetIndex])throw Error('라벨과 대상 ORCA index를 확인하세요.');
+  if(!confirm(label+' · '+pair.referenceIndex+' '+evidence.referenceAtoms[pair.referenceIndex]+' → '+targetIndex+' '+evidence.targetAtoms[targetIndex]+' 매핑을 저장할까요?'))return;
+  await desktopAPI('research/atom-labels',{action:'save',...pair,label,targetIndex,referenceSHA:evidence.referenceSHA,targetSHA:evidence.targetSHA});
+  clearAtomComparison();note.textContent=label+' 매핑을 저장했습니다.';
+ }catch(e){note.textContent=e.message;}
+};
+function plotMappedSpin(rows,label,scheme){
+ const data=rows.filter(r=>Number.isFinite(r.Spin));if(!data.length)return null;
+ const h=66+26*data.length,ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('xmlns',ns);svg.setAttribute('viewBox','0 0 660 '+h);svg.setAttribute('width','660');svg.setAttribute('height',h);
+ svg.setAttribute('role','img');svg.setAttribute('aria-label',label+' '+scheme+' spin population');svg.style.maxWidth='100%';
+ const node=(type,attrs,text)=>{const e=document.createElementNS(ns,type);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);if(text!=null)e.textContent=text;svg.append(e);};
+ const extent=Math.max(...data.map(r=>Math.abs(r.Spin)),1e-9),center=410;
+ node('rect',{width:660,height:h,fill:'#101c28'});node('text',{x:12,y:21,fill:'#eef6ff','font-size':14},label+' · '+scheme+' spin population (e⁻)');
+ node('line',{x1:center,x2:center,y1:30,y2:h-20,stroke:'#acb8c8'});node('text',{x:center,y:h-5,fill:'#eef6ff','text-anchor':'middle'},'0');
+ data.forEach((r,i)=>{
+  const y=40+i*26,length=Math.abs(r.Spin)*147/extent;
+  node('text',{x:12,y:y+12,fill:'#eef6ff','font-size':12},(r.Job+' · '+r.Stage).slice(0,34));
+  node('rect',{x:r.Spin<0?center-length:center,y,width:length,height:13,fill:r.Spin<0?'#76bdff':'#ffc790'});
+  node('text',{x:570,y:y+12,fill:'#eef6ff','font-size':12},r.Spin.toFixed(5));
+ });
+ return svg;
+}
+$('atom-label-compare').onclick=async()=>{
+ const note=$('atom-label-note');clearAtomComparison();
+ try{
+  const label=$('atom-label-name').value.trim(),scheme=$('atom-label-scheme').value;
+  const results=batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key)).map(r=>selectedResearchResult(r.key));
+  if(!label||!results.length)throw Error('라벨을 입력하고 비교 결과를 선택하세요.');
+  const rows=await desktopAPI('research/atom-labels',{action:'compare',label,scheme,results});
+  if(label!==$('atom-label-name').value.trim()||scheme!==$('atom-label-scheme').value)return;
+  const headers=['계산','단계','라벨','ORCA index','원소',scheme+' Spin (e⁻)',scheme+' Charge (e)','⟨S²⟩','원본 OUT','상태'];
+  atomLabelTable=[headers,...rows.map(r=>[r.Job,r.Stage,label,r.Index,r.Element,r.Spin,r.Charge,r.S2,r.Output,r.Status])];
+  for(const value of headers){const th=document.createElement('th');th.textContent=value;$('atom-label-head').append(th);}
+  for(const row of atomLabelTable.slice(1)){
+   const tr=document.createElement('tr');for(const value of row){const td=document.createElement('td');td.textContent=value??'—';tr.append(td);}$('atom-label-rows').append(tr);
+  }
+  atomLabelPlot=plotMappedSpin(rows,label,scheme);if(atomLabelPlot)$('atom-label-plot').append(atomLabelPlot);
+  for(const format of ['csv','xlsx','svg','png'])$('atom-label-'+format).disabled=(format==='svg'||format==='png')&&!atomLabelPlot;
+ }catch(e){note.textContent=e.message;}
+};
+$('atom-label-csv').onclick=()=>{
+ const cell=v=>{let s=String(v??'');if(typeof v==='string'&&/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};
+ download('orca_atom_labels.csv','\uFEFF'+atomLabelTable.map(r=>r.map(cell).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+};
+$('atom-label-xlsx').onclick=()=>downloadResultWorkbook(atomLabelTable,'orca_atom_labels.xlsx').catch(e=>toast(e.message));
+$('atom-label-svg').onclick=()=>download('orca_atom_spin.svg',new XMLSerializer().serializeToString(atomLabelPlot),'image/svg+xml');
+$('atom-label-png').onclick=()=>{
+ const plot=atomLabelPlot;if(!plot)return;
+ const src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(plot)),img=new Image();
+ img.onload=()=>{
+  const canvas=document.createElement('canvas');canvas.width=img.naturalWidth*2;canvas.height=img.naturalHeight*2;
+  canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+  canvas.toBlob(blob=>{if(blob)download('orca_atom_spin.png',blob,'image/png');},'image/png');
+ };
+ img.onerror=()=>toast('PNG로 변환할 수 없습니다.');img.src=src;
+};
+for(const field of ['base','ion','mode','direction','electrode','absolute','source','standard','experiment']){
+ $('ground-redox-'+field).oninput=()=>{$('ground-redox-result').textContent='';};
+}
+$('ground-redox-run').onclick=async()=>{
+ const output=$('ground-redox-result'),value=field=>$('ground-redox-'+field).value.trim();
+ const snapshot=()=>['base','ion','mode','direction','electrode','absolute','source','standard','experiment'].map(value).join('\0');
+ const original=snapshot();
+ try{
+  const ref=field=>selectedResearchResult(value(field));
+  const optional=field=>value(field)?Number(value(field)):undefined;
+  const r=await desktopAPI('research/redox',{neutral:ref('base'),changed:ref('ion'),mode:value('mode'),direction:value('direction'),
+   electrode:value('electrode'),referenceSource:value('source'),standardState:value('standard'),absoluteReferenceV:optional('absolute'),experimentalV:optional('experiment')});
+  if(original!==snapshot())return;
+  const method=r.Mode==='adiabatic'?'ΔG = G(변환 상태) − G(기준)':'ΔE = E(변환 상태) − E(기준)';
+  const lines=[method+' = '+r.DeltaEh.toFixed(8)+' Eh · '+r.DeltaEV.toFixed(5)+' eV · '+r.DeltaKcal.toFixed(3)+' kcal/mol'];
+  if(r.Temperature!=null)lines.push('OUT 온도 '+r.Temperature+' K');
+  if(r.PotentialV!=null){
+   const sign=r.Direction==='oxidation'?'+':'−';
+   lines.push('E = '+sign+'ΔG(eV)/e − Eₐᵦₛ(기준) = '+r.PotentialV.toFixed(4)+' V vs '+r.Electrode);
+   lines.push(['절대 전극전위 '+r.AbsoluteReferenceV+' V',r.Solvation,r.StandardState,r.ReferenceSource].join(' · '));
+   if(r.ErrorV!=null)lines.push('계산 − 실험 = '+r.ErrorV.toFixed(4)+' V');
+  }
+  output.textContent=[...lines,...r.Outputs,...r.Inputs].join('\n');
+ }catch(e){if(original===snapshot())output.textContent=e.message;}
+};
+const pcetSquareFields=['xh','ox','dep','rad','proton','electron','h','standard','source'];
+for(const field of pcetSquareFields)$('pcet-square-'+field).oninput=()=>{$('pcet-square-result').textContent='';};
+$('pcet-square-run').onclick=async()=>{
+ const output=$('pcet-square-result'),value=field=>$('pcet-square-'+field).value.trim();
+ const fingerprint=()=>pcetSquareFields.map(value).join('\0'),before=fingerprint();
+ try{
+  const choose=field=>selectedResearchResult(value(field));
+  const number=field=>value(field)?Number(value(field)):undefined;
+  const r=await desktopAPI('research/pcet-square',{protonated:choose('xh'),oxidized:choose('ox'),deprotonated:choose('dep'),radical:choose('rad'),
+   protonEh:number('proton'),electronEh:number('electron'),hydrogenAtomEh:number('h'),standardState:value('standard'),reservoirSource:value('source')});
+  if(before!==fingerprint())return;
+  const energy=x=>(x*researchEnergyUnits['kcal/mol']).toFixed(3)+' kcal/mol ('+x.toFixed(7)+' Eh)';
+  const lines=['X–H → X· + H⁺ + e⁻ · '+r.Temperature+' K · '+r.StandardState,
+   'PT → ET  '+energy(r.PT)+' → '+energy(r.ETAfterPT),'ET → PT  '+energy(r.ET)+' → '+energy(r.PTAfterET),
+   'CPET ΔG  '+energy(r.CPET)+' · pKa = ΔG(PT)/(RT·ln 10) = '+r.PKa.toFixed(3)];
+  if(r.BDFE!=null)lines.push('BDFE  '+energy(r.BDFE));
+  lines.push('경로 합 차이 (산술 검산) '+r.Closure.toExponential(2)+' Eh',r.ReservoirSource,...r.States,'속도와 메커니즘은 별도의 근거가 필요합니다.');
+  output.textContent=lines.join('\n');
+ }catch(e){if(before===fingerprint())output.textContent=e.message;}
+};
+$('batch-ent-donor').onchange=$('batch-ent-acceptor').onchange=()=>{$('batch-ent-result').textContent='';};
+$('batch-ent-check').onclick=()=>{
+ const output=$('batch-ent-result');
+ const donor=batchRelativeRows.find(r=>r.key===$('batch-ent-donor').value),acceptor=batchRelativeRows.find(r=>r.key===$('batch-ent-acceptor').value);
+ try{
+  if(!donor||!acceptor||donor===acceptor)throw Error('Donor와 Acceptor에 서로 다른 결과를 선택하세요.');
+  const r=verticalTransferEstimate(donor.analysis,acceptor.analysis),deltaKcal=r.differenceEV*researchEnergyUnits['kcal/mol']/researchEnergyUnits.eV;
+  output.textContent='Vertical T₁ (TD-DFT, root 1)\n'+
+   donor.label+' · '+donor.analysis.Filename+' · '+r.donorEV.toFixed(4)+' eV\n'+
+   acceptor.label+' · '+acceptor.analysis.Filename+' · '+r.acceptorEV.toFixed(4)+' eV\n'+
+   'ΔE(추정) = E(T₁, Acceptor) − E(T₁, Donor) = '+r.differenceEV.toFixed(4)+' eV / '+deltaKcal.toFixed(3)+' kcal/mol\n'+
+   'ΔG와 속도 또는 메커니즘 판단에는 별도 열역학 및 실험 검토가 필요합니다.';
+ }catch(e){output.textContent=e.message;}
+};
+function excitedRedox(oxidation,reduction,e00){
+ if(!Number.isFinite(e00)||e00<=0||(!Number.isFinite(oxidation)&&!Number.isFinite(reduction)))throw Error('양의 E₀₀와 하나 이상의 바닥 상태 전위가 필요합니다.');
+ return {ox:Number.isFinite(oxidation)?oxidation-e00:null,red:Number.isFinite(reduction)?reduction+e00:null};
+}
+$('redox-check').onclick=()=>{
+ const out=$('redox-result'),read=id=>$(id).value.trim()===''?NaN:Number($(id).value);
+ try{
+  const [solvent,reference,groundSource,source]=['redox-solvent','redox-reference','redox-ground-source','redox-source'].map(id=>$(id).value.trim());
+  if(!solvent||!reference||!groundSource||!source)throw Error('용매, 기준 전극, 전위와 E₀₀의 출처를 입력하세요.');
+  const r=excitedRedox(read('redox-ox'),read('redox-red'),read('redox-e00'));
+  out.textContent=[r.ox===null?'':'Eox* = Eox − E₀₀/e = '+r.ox.toFixed(3)+' V',
+   r.red===null?'':'Ered* = Ered + E₀₀/e = '+r.red.toFixed(3)+' V',
+   solvent+' · vs '+reference+' · 1전자 근사',
+   '바닥 상태 전위 출처 · '+groundSource,'E₀₀ '+read('redox-e00')+' eV · '+source].filter(Boolean).join('\n');
+ }catch(e){out.textContent=e.message;}
+};
+for(const id of ['redox-ox','redox-red','redox-e00','redox-solvent','redox-reference','redox-ground-source','redox-source'])$(id).oninput=()=>{$('redox-result').textContent='';};
+function pcetEstimate({pka,base,e,constant,temperature}){
+ if(![pka,e,constant,temperature].every(Number.isFinite)||temperature<=0)throw Error('유효한 pKa, E°, C_G 및 온도를 입력하세요.');
+ const logRT=Math.log(10)*0.00198720425864083*temperature;
+ return {bdfe:logRT*pka+23.060548867*e+constant,pt:Number.isFinite(base)?logRT*(pka-base):null};
+}
+$('pcet-calculate').onclick=()=>{
+ const output=$('pcet-result');
+ const read=id=>$(id).value.trim()===''?NaN:Number($(id).value);
+ const solvent=$('pcet-solvent').value.trim(),electrode=$('pcet-reference').value.trim(),source=$('pcet-source').value.trim();
+ try{
+  if(!solvent||!electrode||!source)throw Error('용매, 기준 전극 및 값의 출처를 입력하세요.');
+  const temperature=read('pcet-temp'),constant=read('pcet-c'),r=pcetEstimate({pka:read('pcet-pka'),base:read('pcet-base'),e:read('pcet-e'),constant,temperature});
+  output.textContent='BDFE(X–H) = ln(10)RT·pKa + F·E°(X•/X⁻) + C_G = '+r.bdfe.toFixed(3)+' kcal/mol\n'+
+   (r.pt==null?'':'ΔG(PT, X–H + B → X⁻ + BH⁺) = ln(10)RT·[pKa(X–H) − pKa(BH⁺)] = '+r.pt.toFixed(3)+' kcal/mol\n')+
+   solvent+' · '+temperature+' K · '+electrode+' · C_G '+constant+' kcal/mol\n출처 · '+source+
+   '\n열역학 추정값입니다. 활성화 장벽과 메커니즘에는 별도 검증이 필요합니다.';
+ }catch(e){output.textContent=e.message;}
+};
+for(const id of ['pcet-pka','pcet-base','pcet-e','pcet-c','pcet-temp','pcet-solvent','pcet-reference','pcet-source'])$(id).oninput=()=>{$('pcet-result').textContent='';};
+const relativeNumber=(value,unit='')=>Number.isFinite(value)?value.toFixed(6)+(unit?' '+unit:''):'Unavailable';
+function relativePopulation(a,scheme,index,field){
+ const atom=(a.Populations?.[scheme]||[]).find(p=>p.Index===index);
+ return atom&&Number.isFinite(atom[field])?atom.Element+index+' · '+relativeNumber(atom[field],'e⁻'):'Unavailable';
+}
+const relativeFields=[
+ ['Method / Basis / Solvation',a=>a.Method||'Unavailable'],
+ ['Electronic (Eh)',a=>relativeNumber(a.Electronic)],
+ ['Gibbs (Eh)',a=>relativeNumber(a.Gibbs)],
+ ['Enthalpy (Eh)',a=>relativeNumber(a.Enthalpy)],
+ ['ZPE (Eh)',a=>relativeNumber(a.ZPE)],
+ ['HOMO / LUMO / Gap (eV)',a=>{
+  const f=a.Frontier;
+  return f?.FoundH&&f?.FoundL?[f.HOMO,f.LUMO,f.LUMO-f.HOMO].map(value=>relativeNumber(value)).join(' / '):'Unavailable';
+ }],
+ ['Vertical S₁',a=>batchVertical(a,'singlet')],
+ ['Vertical T₁',a=>batchVertical(a,'triplet')],
+ ['Imaginary · cm⁻¹',a=>a.ImaginaryCount==null?'Unavailable':a.ImaginaryCount+' · '+(a.Frequencies||[]).filter(v=>v< -0.1).join(', ')],
+ ['⟨S²⟩',a=>relativeNumber(a.S2)],
+ ['Mulliken spin · index A',a=>relativePopulation(a,'Mulliken',Number($('batch-atom-a').value),'Spin')],
+ ['Löwdin spin · index A',a=>relativePopulation(a,'Loewdin',Number($('batch-atom-a').value),'Spin')],
+ ['Mulliken charge · index A',a=>relativePopulation(a,'Mulliken',Number($('batch-atom-a').value),'Charge')],
+ ['종료 / SCF / Opt',a=>[a.Normal,a.SCFConverged,a.Optimized].map(flag=>flag===true?'확인':flag===false?'미확인':'누락').join(' / ')],
+ ['Job 경과 시간',(_,r)=>Number.isFinite(r.elapsedSeconds)?etaClock(r.elapsedSeconds):'Unavailable']
+];
+const relativeColumns=new Set();
+for(const [index,[name]] of relativeFields.entries()){
+ const label=document.createElement('label'),toggle=document.createElement('input');toggle.type='checkbox';
+ toggle.onchange=()=>{if(toggle.checked)relativeColumns.add(index);else relativeColumns.delete(index);renderBatchRelative();};
+ label.append(toggle,document.createTextNode(' '+name));$('batch-relative-fields').append(label);
+}
+function relativeSelectedValues(row,ref,metric,unit){
+ const a=row.analysis,factor=researchEnergyUnits[unit];
+ const delta=batchRelativeSelected.has(row.key)&&ref?relativeEnergy(a,ref.analysis,metric):'—';
+ return [row.label+' · '+(row.outputPath||a.Filename||'OUT 없음'),a.MolecularFormula&&a.Multiplicity?a.MolecularFormula+' · '+a.Charge+' / '+a.Multiplicity:'Unavailable',
+  comparableEnergy(a,metric)?relativeNumber(a[metric]*factor,unit):'Unavailable',
+  typeof delta==='number'?relativeNumber(delta*factor,unit):delta,
+  ...relativeFields.flatMap(([,read],i)=>relativeColumns.has(i)?[read(a,row)]:[])];
+}
+function relativeHeaders(metric,unit){
+ return ['계산 / 원본 OUT','조성 · 상태',metric+' ('+unit+')','기준 대비 ('+unit+')',...relativeFields.flatMap(([name],i)=>relativeColumns.has(i)?[name]:[])];
+}
+function relativeExportRows(numeric=false){
+ const metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value;
+ const rows=batchRelativeRows.filter(r=>batchRelativeSelected.has(r.key));
+ if(!rows.length)throw Error('내보낼 결과를 선택하세요.');
+ const ref=rows.find(r=>r.key===batchRelativeRef),headers=relativeHeaders(metric,unit);
+ return [headers,...rows.map(row=>{
+  const values=relativeSelectedValues(row,ref,metric,unit);
+  if(numeric){
+   const a=row.analysis,factor=researchEnergyUnits[unit],delta=ref?relativeEnergy(a,ref.analysis,metric):null;
+   values[2]=comparableEnergy(a,metric)?a[metric]*factor:null;
+   values[3]=typeof delta==='number'?delta*factor:delta==='—'?null:delta;
+  }
+  return values;
+ })];
+}
+function relativeExport(format){
+ const cells=relativeExportRows(),headers=cells[0];
+ if(format==='md'){
+  const line=row=>'| '+row.map(v=>String(v).replace(/[\r\n]+/g,' ').replaceAll('|','\\|')).join(' | ')+' |';
+  return [line(headers),line(headers.map(()=> '---')),...cells.slice(1).map(line)].join('\n');
+ }
+ if(format==='txt')return cells.map(row=>row.map(v=>String(v).replace(/[\r\n\t]+/g,' ')).join('\t')).join('\n');
+ const csv=v=>{let text=String(v);if(/^[\s]*[=+@-]/.test(text)&&!Number.isFinite(Number(text)))text="'"+text;return '"'+text.replaceAll('"','""')+'"';};
+ return '\uFEFF'+cells.map(row=>row.map(csv).join(',')).join('\r\n');
+}
+for(const ext of ['csv','txt','md'])$('batch-relative-'+ext).onclick=()=>{try{download('orca_selected_results.'+ext,relativeExport(ext),ext==='csv'?'text/csv;charset=utf-8':undefined);}catch(e){toast(e.message);}};
+async function downloadResultWorkbook(rows,name){
+ if(!desktopSession)throw Error('Excel 내보내기는 ORCA Nova 데스크톱에서 사용할 수 있습니다.');
+ const response=await fetch('/api/results/xlsx?session='+encodeURIComponent(desktopSession),{
+  method:'POST',headers:{'Content-Type':'application/json','X-ORCA-Session':desktopSession},body:JSON.stringify(rows)
+ });
+ if(!response.ok)throw Error((await response.json()).error||'Excel 파일을 만들 수 없습니다.');
+ const file=await response.blob();download(name,file,file.type);
+}
+$('batch-relative-xlsx').onclick=async()=>{
+ try{await downloadResultWorkbook(relativeExportRows(true),'orca_selected_results.xlsx');}catch(e){toast(e.message);}
+};
+$('batch-relative-copy').onclick=()=>{try{copyText(relativeExport('md'));}catch(e){toast(e.message);}};
+function renderBatchRelative(){
+ populateTransferSelectors();
+ $('batch-reaction-result').textContent='';
+ const metric=$('batch-relative-metric').value,unit=$('batch-relative-unit').value;
+ const query=$('batch-relative-search').value.trim().toLowerCase();
+ const ref=batchRelativeRows.find(r=>r.key===batchRelativeRef&&batchRelativeSelected.has(r.key));
+ const rows=batchRelativeRows.filter(row=>row.label.toLowerCase().includes(query));
+ if(batchRelativeSorted)rows.sort((a,b)=>(a.analysis[metric]??Infinity)-(b.analysis[metric]??Infinity));
+ const body=$('batch-relative-body');body.replaceChildren();
+ const head=$('batch-relative-head');head.replaceChildren();
+ for(const label of ['선택 / 기준',...relativeHeaders(metric,unit),'반응 계수']){
+  const th=document.createElement('th');th.textContent=label;head.append(th);
+ }
+ for(const row of rows){
+  const a=row.analysis,tr=document.createElement('tr'),controls=document.createElement('td');
+  const select=document.createElement('input');select.type='checkbox';select.checked=batchRelativeSelected.has(row.key);
+  select.setAttribute('aria-label',row.label+' 비교 선택');
+  const pick=document.createElement('input');pick.type='radio';pick.name='batch-relative-reference';pick.checked=ref?.key===row.key;pick.disabled=!select.checked;
+  pick.setAttribute('aria-label',row.label+' 기준 지정');
+  select.onchange=()=>{if(select.checked)batchRelativeSelected.add(row.key);else batchRelativeSelected.delete(row.key);renderBatchRelative();};
+  pick.onchange=()=>{batchRelativeRef=row.key;renderBatchRelative();};
+  controls.append(select,pick);tr.append(controls);
+  const values=relativeSelectedValues(row,ref,metric,unit);
+  for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}
+  const coefficientCell=document.createElement('td'),coefficient=document.createElement('input');
+  coefficient.type='number';coefficient.step='1';coefficient.min='-100';coefficient.max='100';coefficient.style.width='65px';
+  coefficient.value=batchReactionCoefficients.get(row.key)??'';coefficient.disabled=!select.checked;
+  coefficient.setAttribute('aria-label',row.label+' 반응 계수');
+  coefficient.oninput=()=>{if(!coefficient.value||Number(coefficient.value)===0)batchReactionCoefficients.delete(row.key);else batchReactionCoefficients.set(row.key,Number(coefficient.value));$('batch-reaction-result').textContent='';};
+  coefficientCell.append(coefficient);tr.append(coefficientCell);
+  body.append(tr);
+ }
+}
+$('batch-relative-search').oninput=renderBatchRelative;
+$('batch-relative-metric').onchange=renderBatchRelative;
+$('batch-relative-unit').onchange=renderBatchRelative;
+$('batch-relative-sort').onclick=()=>{batchRelativeSorted=!batchRelativeSorted;renderBatchRelative();};
 function batchAbsent(analysis){return ['Failed','Not calculated'].includes(analysis.Status)?analysis.Status:'Unavailable';}
 function batchNumeric(value,analysis){return typeof value==='number'&&Number.isFinite(value)?String(value):batchAbsent(analysis);}
 function batchVertical(analysis,kind){const root=(analysis.Roots||[]).find(v=>v.Root===1&&[kind,kind==='singlet'?'s':'t'].includes(String(v.Kind).toLowerCase()));if(!root||typeof root.EV!=='number'||!Number.isFinite(root.EV))return batchAbsent(analysis);return (root.EV*23.060548867).toFixed(2)+' kcal/mol ('+root.EV+' eV)';}
@@ -2015,7 +2875,7 @@ async function batchCompare(){
  if(batchCompareBusy)return false;batchCompareBusy=true;$('batch-compare-refresh').disabled=true;
  try{
   const indexes=['batch-atom-a','batch-atom-b'].map(id=>{const n=Number($(id).value);if(!Number.isSafeInteger(n)||n<0)throw Error('ORCA atom index는 0 이상의 정수여야 합니다.');return n;});
-  const queue=await desktopAPI('queue'),rows=[];
+  const queue=await desktopAPI('queue'),rows=[],relative=[];
   $('batch-comparison-status').textContent='저장된 results.json을 읽고 있습니다.';
   for(const j of queue.jobs||[]){
    let results;
@@ -2023,9 +2883,13 @@ async function batchCompare(){
    catch(e){results={Stages:(j.request?.stages||[{name:'Workflow'}]).map(stage=>({Stage:stage,Analysis:{Status:j.state==='Failed'?'Failed':['Pending'].includes(j.state)?'Not calculated':'Unavailable'}}))};}
    for(const entry of results.Stages||[]){
     const a=entry.Analysis||{},stage=entry.Stage||{},missing=batchAbsent(a);
+    relative.push({key:JSON.stringify([j.id,stage.input||relative.length]),label:(j.label||j.id)+' / '+(stage.name||stage.input||'Workflow'),analysis:a,
+     outputPath:j.job?.folder&&a.Filename?(j.job.folder.replace(/[\/\\]$/,'')+(j.job.folder.includes('\\')?'\\':'/')+a.Filename):'',
+     elapsedSeconds:Number.isFinite(j.eta?.elapsedSeconds)?j.eta.elapsedSeconds:undefined});
     rows.push([j.label||j.request?.label||j.id,stage.name||stage.input||'Unavailable',a.Status||'Unavailable',a.Method||missing,a.Geometry||stage.source||missing,batchNumeric(a.Electronic,a),batchVertical(a,'singlet'),batchVertical(a,'triplet'),batchAtomSpin(a,indexes[0]),batchAtomSpin(a,indexes[1])]);
    }
   }
+  batchRelativeRows=relative;renderBatchRelative();
   batchComparisonRows=rows;const body=$('batch-comparison-body');body.replaceChildren();
   for(const row of rows){const tr=document.createElement('tr'),values=[row[0]+' / '+row[1],row[2],row[3]+' / '+row[4],...row.slice(5)];for(const text of values){const td=document.createElement('td');td.textContent=text;tr.append(td)}body.append(tr)}
   if(!rows.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=8;td.textContent='Not calculated · Queue에 등록된 계산이 없습니다.';tr.append(td);body.append(tr)}
@@ -2100,6 +2964,11 @@ setInterval(batchPoll,2300);batchPoll();
 <div class="viz-note">두 구조를 자동으로 동일 분자라고 추측하지 않습니다. Triplet(UKS) 상태 정체성과 TS의 IRC 확인은 별도 검증 사항입니다. Multi-molecule 반응의 합산 에너지는 지원하지 않습니다.</div>
 </details>
 <div class="viz-controls"><button class="btn small" id="viz-csv">CSV</button><button class="btn small" id="viz-svg">SVG</button><button class="btn small" id="viz-png">PNG</button></div><div id="viz-message" class="viz-note" role="status">실제 결과 파일을 선택하세요. 데이터가 없으면 그래프를 생성하지 않습니다.</div>
+<details id="viz-hat" hidden>
+ <summary>D9 반응 Gibbs 프로파일</summary>
+ <div class="viz-note" id="viz-hat-note"></div><div id="viz-hat-profile" class="viz-view"></div>
+ <button class="btn small ghost" type="button" id="viz-hat-svg">프로파일 SVG 저장</button>
+</details>
 <div id="viz-summary" class="viz-view"></div><div id="viz-graph" class="viz-view" hidden></div><div id="viz-table" class="viz-view" hidden></div><pre id="viz-raw" class="viz-view" hidden></pre><pre id="viz-point" class="viz-note"></pre>
 <div class="viz-note">ORCA atom index는 0부터 시작합니다. 화학적 위치 C5/C6와의 연결은 직접 확인하세요. Spin Population만으로 친핵성·선택성을 판단할 수 없습니다. Vertical TD-DFT Root와 UKS Triplet Optimization은 다릅니다. Adiabatic 값이나 상태 교차·EnT·메커니즘을 추정하지 않습니다.</div>
 </section>
@@ -2117,7 +2986,46 @@ function vizCoordinateLabel(s){
  if(m)return m[1].toUpperCase()==='B'?'Bond Distance (Å)':m[1].toUpperCase()==='A'?'Bond Angle (degrees)':'Dihedral Angle (degrees)';
  return 'Scan Coordinate (unit unverified)';
 }
-function vizSetModel(d){visualizationModel=d;visualizationModel.profile=null;const el=$('viz-source');el.replaceChildren();for(const [i,s]of(d.sources||[]).entries()){const o=document.createElement('option');o.value=i;o.textContent=s.name;el.append(o)}
+function renderHATProfile(hat){
+ const panel=$('viz-hat'),note=$('viz-hat-note'),graph=$('viz-hat-profile');
+ panel.hidden=!hat;graph.replaceChildren();$('viz-hat-svg').disabled=true;
+ if(!hat)return;
+ const order=['reactant','ts','product'],stages=order.map(role=>(hat.Stages||[]).find(stage=>stage.Role===role));
+ if(hat.Unavailable||stages.some(stage=>!Number.isFinite(stage?.GibbsEh))||
+    ![hat.TemperatureK,hat.TSImaginaryCm1,hat.ForwardKcalMol,hat.ReverseKcalMol,hat.ReactionKcalMol].every(Number.isFinite)){
+  note.textContent='D9 프로파일 근거 부족 · '+(hat.Unavailable||'검증된 3단계 Gibbs 값이 필요합니다.');
+  return;
+ }
+ const values=[0,hat.ForwardKcalMol,hat.ReactionKcalMol];
+ note.textContent='TS 미검증 · '+hat.TemperatureK+' K · 허수 진동수 '+hat.TSImaginaryCm1+' cm⁻¹'+
+  '\nIRC · '+(hat.IRC||'근거 없음')+'\n목표 반응에 대한 진동 모드와 양방향 IRC를 원본 OUT에서 확인하세요.';
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 620 275');svg.setAttribute('role','img');svg.setAttribute('aria-label','D9 Gibbs 에너지 프로파일');
+ const add=(tag,attributes={},text)=>{
+  const node=document.createElementNS(svg.namespaceURI,tag);
+  for(const [k,v] of Object.entries(attributes))node.setAttribute(k,String(v));
+  if(text!==undefined)node.textContent=text;
+  svg.append(node);
+ };
+ add('rect',{width:620,height:275,fill:'#111e2f'});
+ const minimum=Math.min(...values),maximum=Math.max(...values),span=maximum-minimum||1,x=[100,310,520];
+ const y=values.map(e=>173-120*(e-minimum)/span);
+ add('polyline',{points:x.map((v,i)=>v+','+y[i]).join(' '),fill:'none',stroke:'#88c9e8','stroke-width':2,'stroke-dasharray':'6 4'});
+ for(const [i,role] of ['Reactant','TS · 미검증','Product'].entries()){
+  add('line',{x1:x[i]-36,x2:x[i]+36,y1:y[i],y2:y[i],stroke:'#c9e9f5','stroke-width':4});
+  add('text',{x:x[i],y:y[i]-10,fill:'#e3f1fb','text-anchor':'middle'},values[i].toFixed(2));
+  add('text',{x:x[i],y:205,fill:'#e3f1fb','text-anchor':'middle'},role);
+ }
+ add('text',{x:18,y:25,fill:'#e3f1fb'},'G − G(Reactant) · kcal/mol');
+ add('text',{x:18,y:230,fill:'#e3f1fb'},'ΔG '+hat.ReactionKcalMol.toFixed(2)+' · ΔG‡ forward '+hat.ForwardKcalMol.toFixed(2)+' · reverse '+hat.ReverseKcalMol.toFixed(2));
+ add('text',{x:18,y:253,fill:'#ffd0a2'},'TS mode / IRC 검토 필요 · '+hat.TemperatureK+' K');
+ graph.append(svg);$('viz-hat-svg').disabled=false;
+}
+$('viz-hat-svg').onclick=()=>{
+ const svg=$('viz-hat-profile').querySelector('svg');
+ if(svg)download('ORCA_D9_Gibbs.svg',new XMLSerializer().serializeToString(svg),'image/svg+xml');
+};
+function vizSetModel(d){renderHATProfile(d.hat);visualizationModel=d;visualizationModel.profile=null;const el=$('viz-source');el.replaceChildren();for(const [i,s]of(d.sources||[]).entries()){const o=document.createElement('option');o.value=i;o.textContent=s.name;el.append(o)}
  for(const role of ['a','b','c'])void vizLoadRoleFiles(role);
  vizRender()}
 function vizSeries(){
@@ -2337,6 +3245,10 @@ setInterval(()=>{const select=$('viz-job'),saved=select.value,jobs=batchQueueSta
 <dialog id="xyz3d-dialog" class="xyz3d-dialog" aria-labelledby="xyz3d-title">
  <div class="xyz3d-head"><strong id="xyz3d-title">XYZ · 3D Structure</strong><button type="button" class="btn small ghost" id="xyz3d-close">닫기 ×</button></div>
  <div id="xyz3d-info" class="xyz3d-note" role="status"></div>
+ <details><summary>길이 · 각도 · 이면각 측정</summary>
+  <div class="batch-controls"><label>원자 번호 2–4개 (0부터 시작) <input class="control" id="xyz3d-measure-indices" placeholder="0 1 2 3"></label><button class="btn small ghost" id="xyz3d-measure" type="button">측정</button></div>
+  <div class="xyz3d-note" id="xyz3d-measure-result" role="status"></div>
+ </details>
  <canvas id="xyz3d-canvas" aria-label="회전 가능한 XYZ 3D 구조. 원자를 클릭하면 ORCA 인덱스를 확인합니다."></canvas>
  <div class="xyz3d-controls">
   <label><input id="xyz3d-indices" type="checkbox" checked>원자 번호 표시 (ORCA 0-based)</label>
@@ -2381,10 +3293,37 @@ function xyz3DParse(text){
  }
  return {atoms,bonds,extent:Math.max(extent,0.5)};
 }
+function xyzMeasure(atoms,indices){
+ if(indices.length<2||indices.length>4||new Set(indices).size!==indices.length||indices.some(i=>!Number.isSafeInteger(i)||!atoms[i]))throw Error('서로 다른 0-based 원자 번호를 확인하세요.');
+ const positions=indices.map(i=>{const a=atoms[i];return [a.x,a.y,a.z];});
+ const subtract=(a,b)=>a.map((v,i)=>v-b[i]),dot=(a,b)=>a.reduce((sum,v,i)=>sum+v*b[i],0);
+ const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+ const scale=(a,x)=>a.map(v=>v*x);
+ const norm=a=>Math.hypot(...a);
+ const unit=a=>{const length=norm(a);if(length<1e-10)throw Error('겹치거나 일직선인 좌표의 각도를 정할 수 없습니다.');return scale(a,1/length);};
+ const a=subtract(positions[0],positions[1]);
+ if(indices.length===2)return {value:norm(a),unit:'Å'};
+ const b=unit(subtract(positions[2],positions[1]));
+ if(indices.length===3)return {value:Math.acos(Math.max(-1,Math.min(1,dot(unit(a),b))))*180/Math.PI,unit:'°'};
+ const c=subtract(positions[3],positions[2]);
+ const v=unit(subtract(a,scale(b,dot(a,b)))),w=unit(subtract(c,scale(b,dot(c,b))));
+ return {value:Math.atan2(dot(cross(b,v),w),dot(v,w))*180/Math.PI,unit:'°'};
+}
+$('xyz3d-measure-indices').oninput=()=>{$('xyz3d-measure-result').textContent='';};
+$('xyz3d-measure').onclick=()=>{
+ const target=$('xyz3d-measure-result');
+ try{
+  const input=$('xyz3d-measure-indices').value.trim();
+  const indices=input.split(/[\s,]+/).map(s=>/^\d+$/.test(s)?Number(s):NaN);
+  const r=xyzMeasure(xyz3dView.atoms,indices);
+  target.textContent=indices.map(i=>xyz3dView.atoms[i].element+i).join('–')+' · '+r.value.toFixed(4)+' '+r.unit;
+ }catch(e){target.textContent=e.message;}
+};
 function xyz3DOpen(name,text){
  try{
   const data=xyz3DParse(text);
   Object.assign(xyz3dView,data,{name:String(name),selected:-1,marks:{C5:null,C6:null},yaw:-0.5,pitch:0.35,zoom:1,drag:null});
+  $('xyz3d-measure-indices').value='';$('xyz3d-measure-result').textContent='';
   $('xyz3d-title').textContent=String(name)+' · 3D Structure';
   $('xyz3d-info').textContent=data.atoms.length+' atoms · '+data.bonds.length+' 추정 bonds · 좌표 단위 Å';
   $('xyz3d-selected').textContent='원자를 클릭해 ORCA index를 확인하세요.';

@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -93,15 +94,43 @@ namespace ORCANovaUI {
             Shown += async (_, __) => await OpenView();
         }
         private async Task OpenView() {
+            var smokePath = Environment.GetEnvironmentVariable("ORCA_NOVA_TEST_MODE") == "1"
+                ? Environment.GetEnvironmentVariable("ORCA_NOVA_WEBVIEW_SMOKE") : null;
             try {
                 await web.EnsureCoreWebView2Async(null);
                 web.CoreWebView2.WindowCloseRequested += (_, __) => Close();
                 web.CoreWebView2.Settings.AreDevToolsEnabled = false;
+                if (!String.IsNullOrWhiteSpace(smokePath)) {
+                    web.NavigationCompleted += async (_, args) => {
+                        var result = "FAIL navigation: " + args.WebErrorStatus;
+                        if (args.IsSuccess) {
+                            try {
+                                var ready = await web.CoreWebView2.ExecuteScriptAsync(
+                                    "!!document.getElementById('batch-editor') && typeof batchPrepareClose==='function'");
+                                result = ready == "true" ? "PASS" : "FAIL: Batch editor script unavailable";
+                            } catch (Exception ex) {
+                                result = "FAIL script: " + ex.Message;
+                            }
+                        }
+                        FinishSmoke(smokePath, result);
+                    };
+                }
                 web.Source = new Uri(localUrl);
             } catch(Exception ex) {
+                if (!String.IsNullOrWhiteSpace(smokePath)) {
+                    FinishSmoke(smokePath, "FAIL initialization: " + ex.Message);
+                    return;
+                }
                 MessageBox.Show("WebView2 초기화 오류: " + ex.Message + "\nMicrosoft Edge WebView2 Runtime 설치가 필요할 수 있어요.", "ORCA Nova");
                 closingAllowed=true;Close();
             }
+        }
+        private void FinishSmoke(string path, string result) {
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, result);
+            File.Move(temp, path);
+            closingAllowed = true;
+            Close();
         }
         protected override async void OnFormClosing(FormClosingEventArgs e) {
             if(closingAllowed) { base.OnFormClosing(e);return; }
@@ -119,6 +148,21 @@ namespace ORCANovaUI {
                         MessageBox.Show("ORCA 계산 중에는 창을 닫을 수 없어요. 계산을 먼저 중단하거나 완료해 주세요.", "ORCA Nova");
                         cancelClose=true;
                         return;
+                    }
+                    if (web.CoreWebView2 != null) {
+                        var save = await web.CoreWebView2.ExecuteScriptAsync("(async()=>{await batchPrepareClose()})()");
+                        // ExecuteScriptAsync does not await page promises. A
+                        // native close polls the synchronous draft state.
+                        for (int attempt = 0; attempt < 40; attempt++) {
+                            save = await web.CoreWebView2.ExecuteScriptAsync("typeof batchDraftRevision==='undefined'||batchDraftRevision===batchDraftSaved");
+                            if (save == "true") break;
+                            await Task.Delay(100);
+                        }
+                        if (save != "true") {
+                            MessageBox.Show("Batch 초안을 저장하지 못했습니다. 저장 상태를 확인한 후 다시 닫아 주세요.", "ORCA Nova");
+                            cancelClose = true;
+                            return;
+                        }
                     }
                     var quit = new Uri(localUrl).GetLeftPart(UriPartial.Authority) + "/api/quit?session=" + Uri.EscapeDataString(session);
                     client.DefaultRequestHeaders.Add("X-ORCA-Session",session);

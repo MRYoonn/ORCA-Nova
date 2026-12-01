@@ -2,8 +2,10 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +31,7 @@ type queueReview struct {
 	Limits      QueueLimits
 	Active      bool
 	QueueLimits QueueLimits
+	Engine      reviewedEngine
 }
 
 func (x queueSubmitRequest) fingerprint() [32]byte {
@@ -38,15 +41,16 @@ func (x queueSubmitRequest) fingerprint() [32]byte {
 }
 
 type queuePreviewJob struct {
-	Label  string    `json:"label"`
-	Stages []Stage   `json:"stages"`
-	Files  []JobFile `json:"files"`
+	Label      string         `json:"label"`
+	Stages     []Stage        `json:"stages"`
+	Files      []JobFile      `json:"files"`
+	References []approvedFile `json:"references,omitempty"`
 }
 
 func queuePreview(jobs []RunRequest) []queuePreviewJob {
 	preview := make([]queuePreviewJob, 0, len(jobs))
 	for _, job := range jobs {
-		row := queuePreviewJob{Label: job.Label, Stages: job.Stages}
+		row := queuePreviewJob{Label: job.Label, Stages: job.Stages, References: approvedReferences(job.Files)}
 		for _, file := range job.Files {
 			if strings.EqualFold(filepath.Ext(file.Name), ".inp") {
 				row.Files = append(row.Files, file)
@@ -57,16 +61,34 @@ func queuePreview(jobs []RunRequest) []queuePreviewJob {
 	return preview
 }
 
-func checkReviewedInput(folder string, req RunRequest, stage Stage) error {
-	for _, file := range req.Files {
-		if file.Name != stage.Input {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(folder, stage.Input))
-		if err == nil && string(data) == file.Content {
-			return nil
-		}
-		break
+type reviewedEngine struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+func identifyEngine(path string) (reviewedEngine, error) {
+	if path == "" {
+		return reviewedEngine{}, fmt.Errorf("ORCA 실행 파일 경로를 먼저 저장하세요")
 	}
-	return fmt.Errorf("%s: 저장된 INP가 승인한 최종 INP와 다릅니다", stage.Input)
+	clean, err := filepath.Abs(path)
+	if err != nil {
+		return reviewedEngine{}, err
+	}
+	file, err := os.Open(clean)
+	if err != nil {
+		return reviewedEngine{}, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return reviewedEngine{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return reviewedEngine{}, fmt.Errorf("ORCA 실행 경로가 일반 파일이 아닙니다")
+	}
+	sum := sha256.New()
+	if _, err := io.Copy(sum, file); err != nil {
+		return reviewedEngine{}, err
+	}
+	return reviewedEngine{clean, hex.EncodeToString(sum.Sum(nil))}, nil
 }

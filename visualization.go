@@ -50,6 +50,7 @@ type VisualizationSource struct {
 	Warnings     []string     `json:"warnings"`
 }
 type Visualization struct {
+	HAT json.RawMessage `json:"hat,omitempty"`
 	Sources  []VisualizationSource `json:"sources"`
 	Units    map[string]string     `json:"units"`
 	Warnings []string              `json:"warnings"`
@@ -277,6 +278,10 @@ func loadVisualization(folder string) (Visualization, error) {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return v, err
+	}
+	if raw,err:=readPlotFile(filepath.Join(folder,"results.json"),8<<20);err==nil {
+		var saved struct{ HAT json.RawMessage }
+		if json.Unmarshal(raw,&saved)==nil {v.HAT=saved.HAT}
 	}
 	budget := int64(32 << 20)
 	for _, e := range entries {

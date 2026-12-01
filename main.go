@@ -34,7 +34,13 @@ type Config struct {
 type JobFile struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
+	Data    []byte `json:"data,omitempty"`
 }
+func (f JobFile) bytes() []byte {
+	if f.Data != nil { return f.Data }
+	return []byte(f.Content)
+}
+
 type Stage struct {
 	Name   string `json:"name"`
 	Input  string `json:"input"`
@@ -47,6 +53,7 @@ type Stage struct {
 	EndSource string `json:"endSource,omitempty"`
 }
 type RunRequest struct {
+	Acceptance string `json:"acceptance,omitempty"`
 	Label  string    `json:"label"`
 	Files  []JobFile `json:"files"`
 	Stages []Stage   `json:"stages"`
@@ -69,20 +76,21 @@ type Job struct {
 	LastLog         string   `json:"lastLog,omitempty"`
 	ReportFile      string   `json:"reportFile,omitempty"`
 	CompletedStages []string `json:"completedStages,omitempty"`
+	LastProcessID   int      `json:"lastProcessID,omitempty"`
+	RecoveredAt     string   `json:"recoveredAt,omitempty"`
 	stageStarted    time.Time
 	stageKey        string
 	stageKeys       []string
-	reviewedInput   bool
 }
 type App struct {
 	updating bool
 	queue    *JobQueue
 	onChange func()
+	reviewedEngine reviewedEngine
 	mu       sync.Mutex
 	cfg      Config
 	job      *Job
 	cancel   context.CancelFunc
-	process  *os.Process
 	token    string
 	updates  *updater
 	cfgPath  string
@@ -199,6 +207,16 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/acceptance/plan":
+		a.acceptanceRoute(w,r)
+	case "/api/research/atom-labels":
+		a.atomLabelsRoute(w,r)
+	case "/api/research/pcet-square":
+		a.pcetSquareRoute(w,r)
+	case "/api/research/redox", "/api/research/redox-drafts":
+		a.researchRedoxRoute(w,r)
+	case "/api/results/xlsx":
+		resultXLSXRoute(w, r)
 	case "/":
 		if r.Method != http.MethodGet {
 			fail(w, 405, "Method not allowed")
@@ -378,13 +396,9 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Lock()
 		can := a.cancel
-		p := a.process
 		a.mu.Unlock()
 		if can != nil {
 			can()
-		}
-		if p != nil {
-			killTree(p.Pid)
 		}
 		respond(w, 200, map[string]bool{"ok": true})
 	case "/api/report":
@@ -533,11 +547,11 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for _, f := range req.Files {
 		ext := strings.ToLower(filepath.Ext(f.Name))
-		if !safeName(f.Name) || !(ext == ".inp" || ext == ".xyz") {
+		if !safeName(f.Name) || !(ext == ".inp" || ext == ".xyz" || referenceFileExtension(ext)) {
 			fail(w, 400, "파일명이 안전하지 않아요: "+f.Name)
 			return
 		}
-		if seen[strings.ToLower(f.Name)] || len(f.Content) > 4<<20 {
+		if seen[strings.ToLower(f.Name)] || len(f.bytes()) > 4<<20 {
 			fail(w, 400, "중복 파일 또는 파일 크기 초과: "+f.Name)
 			return
 		}
@@ -593,7 +607,7 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range req.Files {
-		if err := os.WriteFile(filepath.Join(folder, f.Name), []byte(f.Content), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(folder, f.Name), f.bytes(), 0644); err != nil {
 			fail(w, 500, "파일 저장 실패: "+err.Error())
 			return
 		}
@@ -615,7 +629,6 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	a.job = job
 	a.cancel = cancel
-	a.process = nil
 	a.mu.Unlock()
 	respond(w, 200, map[string]interface{}{"ok": true, "folder": folder, "allocation":allocation})
 	go a.runJob(ctx, cfg.ORCAExe, req, job)
@@ -648,7 +661,7 @@ func tail(path string, limit int) string {
 	return string(b)
 }
 func (a *App) failure(j *Job, msg string, outputPath string) {
-	analysis := "ORCA Nova failure report\n" + time.Now().Format(time.RFC3339) + "\n" + msg + "\n\nLast output:\n" + tail(outputPath, 14000) + "\n"
+	analysis := "ORCA Nova failure report\n" + time.Now().Format(time.RFC3339) + "\n" + msg + formatDiagnoses(diagnosesFromFile(outputPath)) + "\n\nLast output:\n" + tail(outputPath, 14000) + "\n"
 	_ = os.WriteFile(filepath.Join(j.Folder, "FAILURE_ANALYSIS.txt"), []byte(analysis), 0644)
 	a.updateJob(j, func(j *Job) { j.State = "failed"; j.Message = msg; j.Finished = time.Now().Format(time.RFC3339) })
 }
@@ -661,9 +674,9 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			tripErr = writeTripletSummary(j.Folder, req)
 		}
 		path, reportErr := writeAnalysisReports(j.Folder, req, verifiedStages)
+		acceptanceErr := writeAcceptanceReport(req, j, a.reviewedEngine, succeeded)
 		a.updateJob(j, func(j *Job) {
 			if a.job == j {
-				a.process = nil
 				a.cancel = nil
 			}
 			if succeeded {
@@ -671,6 +684,7 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 				j.Message = "모든 계산 단계가 정상 종료됐어요. 상태·Frequency·Spin을 별도로 검토하세요."
 				j.Finished = time.Now().Format(time.RFC3339)
 			}
+			if acceptanceErr != nil { j.Message += " (ORCA 검증 보고서: "+acceptanceErr.Error()+")" }
 			if tripErr != nil {
 				j.Message += " (Triplet 비교 보고서: " + tripErr.Error() + ")"
 			}
@@ -681,18 +695,27 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			}
 		})
 	}()
-	for i, stage := range req.Stages {
-		if j.reviewedInput {
-			if err:=checkReviewedInput(j.Folder,req,stage);err!=nil {
-				a.failure(j,err.Error(),"")
-				return
-			}
-		}
+	integrity:=newStageIntegrity(j.Folder,req.Files)
+	for i,stage:=range req.Stages {
+
 		done := false
 		for _, name := range j.CompletedStages {
 			if name == stage.Input {
 				done = true
 			}
+		}
+		if done && stage.HAT!="" && stage.HAT!="irc" {
+			if err:=checkHATCheckpoint(j.Folder,req,stage);err!=nil {
+				a.failure(j,err.Error(),"")
+				return
+			}
+			digest,err:=hashHATArtifact(j.Folder,stage.Input)
+			if err!=nil {a.failure(j,err.Error(),"");return}
+			integrity.inputs[strings.ToLower(stage.Input)]=digest
+		}
+		if err:=integrity.check(stage,req.Triplet!=nil);err!=nil {
+			a.failure(j,err.Error(),"")
+			return
 		}
 		if done {
 			if err := validateStage(j.Folder, stage); err != nil {
@@ -705,6 +728,10 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 					return
 				}
 			}
+			if err:=integrity.record(stage,req.Triplet!=nil,true);err!=nil {
+				a.failure(j,err.Error(),"")
+				return
+			}
 			verifiedStages = append(verifiedStages, stage.Input)
 			continue
 		}
@@ -715,6 +742,13 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 				j.Finished = time.Now().Format(time.RFC3339)
 			})
 			return
+		}
+		if a.reviewedEngine.Path != "" {
+			current, err := identifyEngine(orcaExe)
+			if err != nil || current != a.reviewedEngine {
+				a.failure(j, "승인 이후 ORCA 실행 파일이 변경됐습니다. 새 Batch에서 다시 검토하세요.", "")
+				return
+			}
 		}
 		outName := strings.TrimSuffix(stage.Input, filepath.Ext(stage.Input)) + ".out"
 		outPath := filepath.Join(j.Folder, outName)
@@ -732,15 +766,13 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			a.failure(j, "필요한 XYZ 파일이 없어요: "+stage.Source, outPath)
 			return
 		}
-		out, err := os.Create(outPath)
+		out, err := os.OpenFile(outPath,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
 		if err != nil {
 			a.failure(j, "OUT 파일 생성 실패: "+err.Error(), outPath)
 			return
 		}
 		cmd := exec.CommandContext(ctx, orcaExe, stage.Input)
 		cmd.Dir = j.Folder
-		configureProcess(cmd)
-		cmd.Cancel = func() error { killTree(cmd.Process.Pid); return cmd.Process.Kill() }
 		cmd.WaitDelay = 5 * time.Second
 		cmd.Stdout = out
 		cmd.Stderr = out
@@ -751,7 +783,8 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			if err!=nil {out.Close();a.failure(j,err.Error(),outPath);return}
 			cmd.Stderr=io.MultiWriter(out,errLog)
 		}
-		if err := cmd.Start(); err != nil {
+		closeProcess, err := startStageProcess(cmd)
+		if err != nil {
 			out.Close()
 			if errLog!=nil {errLog.Close()}
 			if ctx.Err() != nil {
@@ -765,15 +798,11 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 			a.failure(j, "ORCA 실행 시작 실패: "+err.Error(), outPath)
 			return
 		}
-		a.mu.Lock()
-		a.process = cmd.Process
-		a.mu.Unlock()
+		a.updateJob(j, func(j *Job) { j.LastProcessID = cmd.Process.Pid })
 		err = cmd.Wait()
+		closeProcess()
 		out.Close()
 		if errLog!=nil {errLog.Close()}
-		a.mu.Lock()
-		a.process = nil
-		a.mu.Unlock()
 		if ctx.Err() != nil {
 			a.updateJob(j, func(j *Job) {
 				j.State = "interrupted"
@@ -804,6 +833,10 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 				a.failure(j, "Triplet Transfer 단계 검사 실패: "+err.Error(), outPath)
 				return
 			}
+		}
+		if err:=integrity.record(stage,req.Triplet!=nil,false);err!=nil {
+			a.failure(j,err.Error(),outPath)
+			return
 		}
 		if err:=recordHATCheckpoint(j.Folder,stage);err!=nil {
 			a.failure(j,"HAT checkpoint 저장 실패: "+err.Error(),outPath)
@@ -903,6 +936,17 @@ func main() {
 		if err:=runHATCommand(os.Args[2]);err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
 		return
 	}
+	profile := filepath.Dir(configPath())
+	if err := os.MkdirAll(profile, 0700); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	unlock, err := acquireQueueLock(filepath.Join(profile, "queue.lock"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ORCA Nova Queue 프로필을 열 수 없습니다:", err)
+		os.Exit(1)
+	}
+	defer unlock()
 	a := newApp()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

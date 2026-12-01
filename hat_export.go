@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"archive/zip"
 	"context"
 	"encoding/json"
@@ -55,7 +56,7 @@ func writeHATZip(dst io.Writer, req RunRequest, runner io.Reader) error {
 		return err
 	}
 	for _, f := range req.Files {
-		if err := add(f.Name, strings.NewReader(f.Content)); err != nil {
+		if err := add(f.Name, bytes.NewReader(f.bytes())); err != nil {
 			return err
 		}
 	}
@@ -150,7 +151,7 @@ func runHATBundle(ctx context.Context, mode, dir, orcaExe, previous string, outp
 		if err != nil {
 			return err
 		}
-		req.Files[i].Content = text
+		if f.Data != nil { req.Files[i].Data = []byte(text) } else { req.Files[i].Content = text }
 	}
 	req = normalizeORCARequest(req)
 	req.HATRestart = nil
@@ -187,7 +188,7 @@ func runHATBundle(ctx context.Context, mode, dir, orcaExe, previous string, outp
 	}
 	fmt.Fprintln(output, "Run folder:", folder)
 	for _, f := range req.Files {
-		if err := os.WriteFile(filepath.Join(folder, f.Name), []byte(f.Content), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(folder, f.Name), f.bytes(), 0600); err != nil {
 			return err
 		}
 	}

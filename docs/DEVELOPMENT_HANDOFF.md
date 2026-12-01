@@ -43,3 +43,33 @@
 - The final preview uses the server's normalized, resource-planned INP files. Submission consumes the approval for that exact request. The scheduler waits if memory falls and verifies each saved INP before starting the process.
 - Edited inputs remain fixed unless the molecule enables Auto PAL/MaxCore. Auto rewrites the two numeric settings and preserves the rest of the file. Dynamic dispatch allocation remains available to existing callers that use the earlier submission API.
 - Local Go Test/Vet, Chromium, browser + authenticated backend and Windows amd64 cross-build passed. Queue regression checks the exact bytes read by a mock ORCA child. Real licensed ORCA was unavailable in the cloud test environment.
+
+## v1.11.1 candidate work
+
+- Based on v1.11.0 Stable, which contains `e64328d`.
+- Phase 1 increment adds Batch editor tools, staged input and producer-output integrity, and draft flush on normal close. Phase 2 increment adds source-line OUT diagnostics to the parser and failure reports.
+- Licensed workstation minimum acceptance uses W2 with an installed ORCA 6.0.1 or 6.1.x. After running both stages, use `tests/windows-orca6-smoke-check.ps1 -OrcaExe <absolute-exe> -JobFolder <result-folder> -RequireBothStates -RequireFrequency`. Then compare an approved Batch INP to the saved execution INP and check the real OUT. For Triplet GBW/CUBE acceptance, use `tests/Windows-Triplet-RealORCA-Acceptance.ps1`. Repeat separately per engine version.
+- Pending work includes Queue mass actions, generated Hessian and arbitrary external input provenance, scientifically guided recovery workflows, and Phases 3–8.
+
+## v1.12.0-rc.1 candidate work
+
+- Branch `feat/batch-stability-recovery` continues the reviewed `v1.11.0` baseline through the preceding diagnostics and research-comparison branches.
+- Queue supports selected hold release/cancel/history removal, failed-only retry, and explicit restart from a verified prefix. The failed run's original folder remains available. Recovery drafts show original and final INP during their next approval.
+- Added configurable result evidence columns and selected CSV/TXT/Markdown export, an evidence-labelled D9 Gibbs SVG, and single-electron excited-state redox estimates recording E00 source, solvent and electrode.
+- Remaining work includes Windows crash/orphan recovery, arbitrary external-reference and Hessian provenance, general multi-path TS/IRC confirmation and energy corrections, advanced spectroscopy and orbital/trajectory visualization, and full project archive/migration. See the licensed-workstation checks in the preceding section.
+
+## v1.12.0-rc.2 candidate work
+
+- Adds native Excel export for selected comparison rows, including numeric energy cells, literal OUT paths and blank cells for missing energy. Verified authenticated download in Chromium and read the resulting workbook with `openpyxl`.
+- Adds duplication of selected Queue jobs into independent excluded Batch drafts. Chromium verifies two selected requests retain both workflow stages and require a separate execution review.
+
+## v1.12.0-rc.3
+
+- The source includes the follow-up Windows smoke changes from `1bf7c52`. Private Windows Job Objects and a per-profile Queue lock cover normal dispatch, explicit cancellation and backend death. Windows CI exercises an owned Mock descendant and an unrelated process. Actual Windows reboot and installed ORCA/MPI remain separate acceptance tasks.
+- Batch review binds the executable and attached files to the approved payload. Verified stage receipts retain producing INP, input/output digests, and timestamp. Existing retry results remain available in per-Queue attempt history.
+- Batch / Queue exposes public Windows installation-test drafts and per-attempt evidence reports. The installed engine path and digest precede execution, and the observed version comes from the OUT banner. Licensed NEB-TS/IRC and GBW/Hessian acceptance remain pending.
+
+## v1.13.0 candidates
+
+- RC.1 adds one-electron research drafts and completed-OUT vertical/adiabatic redox analysis. RC.2 adds the oxidative PCET square and user-confirmed, evidence-bound atom labels with signed population comparisons and exports.
+- Next work includes internal redox standards, PCET combination screening, chemical mapping acceptance for the uracil family, excited-state analysis, general reaction mechanisms and project archive/restore. The Windows acceptance drafts remain available for locally installed ORCA engines.

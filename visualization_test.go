@@ -56,3 +56,15 @@ func TestVisualizationOutputSizeLimit(t *testing.T) {
 		t.Fatal("oversized output accepted")
 	}
 }
+
+func TestVisualizationRetainsSavedHATProfile(t *testing.T) {
+	folder := t.TempDir()
+	content := `{"HAT":{"Stages":[{"Role":"reactant","GibbsEh":-5}],"TemperatureK":298.15,"ForwardKcalMol":10}}`
+	if err := os.WriteFile(filepath.Join(folder, "results.json"), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	view, err := loadVisualization(folder)
+	if err != nil || !strings.Contains(string(view.HAT), `"ForwardKcalMol":10`) {
+		t.Fatalf("%s %v", view.HAT, err)
+	}
+}

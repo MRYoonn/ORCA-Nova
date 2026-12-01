@@ -8,7 +8,8 @@ param(
  [string]$OrcaExe="",
  [string]$ReportPath="",
  [int]$RealOrcaTimeoutSeconds=180,
- [switch]$KeepTemporaryFiles
+ [switch]$KeepTemporaryFiles,
+ [switch]$CheckWebView
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference="Stop"
@@ -16,6 +17,7 @@ $report=[ordered]@{
  schema="orca-nova-windows-live-acceptance-v1"
  date=(Get-Date).ToUniversalTime().ToString("o")
  version_expected=$ExpectedVersion
+ source_commit=$env:GITHUB_SHA
  checksum_verified=$false
  packaged_files_verified=$false
  backend_started=$false
@@ -131,6 +133,29 @@ end
   $outputText=Get-Content -LiteralPath $outputFile -Raw
   if($outputText -notmatch "ORCA TERMINATED NORMALLY" -or $outputText -notmatch "FINAL SINGLE POINT ENERGY"){throw "Real ORCA missing termination or energy"}
   $report.real_orca_execution="PASS"
+ }
+ if($CheckWebView){
+  $marker=Join-Path $root "webview-ready.txt"
+  $oldMarker=[Environment]::GetEnvironmentVariable("ORCA_NOVA_WEBVIEW_SMOKE","Process")
+  $ui=$null
+  try {
+   [Environment]::SetEnvironmentVariable("ORCA_NOVA_WEBVIEW_SMOKE",$marker,"Process")
+   $ui=Start-Process -FilePath $native -ArgumentList $url -WorkingDirectory $extract -PassThru
+   for($i=0;$i -lt 120 -and -not(Test-Path -LiteralPath $marker);$i++){
+    Start-Sleep -Milliseconds 250
+    if($ui.HasExited){break}
+   }
+   if(-not(Test-Path -LiteralPath $marker)){
+    if($ui.HasExited){throw ("Native WebView2 exited before its result (exit code: "+$ui.ExitCode+")")}
+    throw "Native WebView2 timed out before rendering the Batch editor"
+   }
+   $result=(Get-Content -LiteralPath $marker -Raw).Trim()
+   if($result -ne "PASS"){throw "Native WebView2 smoke failed: $result"}
+   $report["native_webview_verified"]=$true
+  }finally{
+   if($null -ne $ui -and -not $ui.WaitForExit(2000)){& taskkill.exe /PID $ui.Id /T /F 2>$null | Out-Null}
+   [Environment]::SetEnvironmentVariable("ORCA_NOVA_WEBVIEW_SMOKE",$oldMarker,"Process")
+  }
  }
  $report.passed=$true
  Write-Host "PASS: Windows Portable API smoke; Real ORCA: $($report.real_orca_execution)"

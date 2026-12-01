@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/csv"
@@ -25,6 +26,7 @@ type QueueLimits struct {
 	RAMMB       int `json:"ramMB"`
 }
 type QueueEntry struct {
+	Project *queueProject `json:"project,omitempty"`
 	ID      string     `json:"id"`
 	Label   string     `json:"label"`
 	State   string     `json:"state"`
@@ -35,8 +37,11 @@ type QueueEntry struct {
 	AutoResources bool `json:"autoResources,omitempty"`
 	AutoEligible bool `json:"autoEligible,omitempty"`
 	ReviewedInput bool `json:"reviewedInput,omitempty"`
+	Engine reviewedEngine `json:"engine,omitzero"`
 	WaitReason string `json:"waitReason,omitempty"`
 	Job     *Job       `json:"job"`
+	PreviousAttempts []Job `json:"previousAttempts,omitempty"`
+	AtomLabels map[string]map[string]atomLabel `json:"atomLabels,omitempty"`
 	ETA     etaView    `json:"eta"`
 	worker  *App
 	cancel  context.CancelFunc
@@ -85,8 +90,17 @@ func resources(req RunRequest) (cpu, ram int, err error) {
 			}
 		}
 		inp := files[s.Input]
-		if regexp.MustCompile(`(?im)^\s*(?:%\s*(?:base|moinp|compound)|\$new_job)|\bMOREAD\b`).MatchString(inp) && !tripAllowInternalMORead(req,s,inp) {
-			return 0, 0, fmt.Errorf("%s: Queue는 외부 MORead/%%moinp 입력을 거부합니다. 승인된 Triplet STEP2→STEP3 내부 GBW만 허용합니다", s.Input)
+		refs, err := stageReferences(inp)
+		if err != nil { return 0, 0, fmt.Errorf("%s: %w", s.Input, err) }
+		for _, name := range refs {
+			if !strings.EqualFold(filepath.Ext(name), ".gbw") { continue }
+			if req.Triplet!=nil {
+				if !tripAllowInternalMORead(req,s,inp) { return 0, 0, fmt.Errorf("%s: Triplet 내부 GBW 참조가 다릅니다", s.Input) }
+				continue
+			}
+			approved := false
+			for _, file := range req.Files { if strings.EqualFold(file.Name,name)&&len(file.Data)>0 { approved = true; break } }
+			if !approved { return 0,0,fmt.Errorf("%s: GBW를 참조 파일로 등록하세요: %s",s.Input,name) }
 		}
 		if len(xyzHeader.FindAllStringSubmatch(inp, -1)) != 1 {
 			return 0, 0, fmt.Errorf("%s: Queue는 * xyzfile 입력 한 개가 필요합니다", s.Input)
@@ -142,15 +156,20 @@ func newJobQueue(a *App, path string) *JobQueue {
 			return q
 		}
 		q.Paused = true // No automatic calculation on application restart.
+		recovered := false
 		for _, e := range q.Jobs {
 			if e.State == "Running" {
+				recovered = true
 				e.State = "Interrupted"
 				if e.Job != nil {
 					e.Job.State = "interrupted"
+					e.Job.RecoveredAt = time.Now().UTC().Format(time.RFC3339)
+					e.Job.Finished = e.Job.RecoveredAt
 					e.Job.Message = "프로그램이 종료되어 중단됐습니다. 완료 단계는 보존됩니다."
 				}
 			}
 		}
+		if recovered { _ = q.saveLocked() }
 	} else if !os.IsNotExist(err) {
 		q.Error = err.Error()
 	}
@@ -252,10 +271,13 @@ func (q *JobQueue) dispatchLocked() {
 				e.Request,e.CPU,e.RAMMB=req,c,r
 			}
 			if !sys.Supported || e.RAMMB > sys.BudgetMB {
-				e.WaitReason="가용 물리 RAM 대기";q.scheduleAutoRetryLocked();continue
+				if sys.Supported {
+					e.WaitReason=fmt.Sprintf("가용 물리 RAM 대기 · 필요 %d MB / 가용 예산 %d MB", e.RAMMB,sys.BudgetMB)
+				} else {e.WaitReason="가용 물리 RAM 확인 대기"}
+				q.scheduleAutoRetryLocked();continue
 			}
 		}
-		if cpu+e.CPU>q.Limits.CPU || ram+e.RAMMB>q.Limits.RAMMB {e.WaitReason="CPU/RAM 예약 반환 대기";continue}
+		if cpu+e.CPU>q.Limits.CPU || ram+e.RAMMB>q.Limits.RAMMB {e.WaitReason=fmt.Sprintf("CPU/RAM 예약 반환 대기 · 필요 %d CPU / %d MB, 잔여 %d CPU / %d MB",e.CPU,e.RAMMB,q.Limits.CPU-cpu,q.Limits.RAMMB-ram);continue}
 		q.app.mu.Lock()
 		cfg := q.app.cfg
 		legacy := q.app.job != nil && q.app.job.State == "running"
@@ -271,11 +293,10 @@ func (q *JobQueue) dispatchLocked() {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		e.cancel = cancel
-		worker := &App{history: q.app.history, job: e.Job}
+		worker := &App{history: q.app.history, job: e.Job, reviewedEngine: e.Engine}
 		e.worker = worker
 		e.State = "Running"
 		e.Job.State = "running"
-		e.Job.reviewedInput = e.ReviewedInput
 		e.Job.Started = time.Now().Format(time.RFC3339)
 		e.Job.Finished = ""
 		worker.onChange = func() { q.mu.Lock(); defer q.mu.Unlock(); _ = q.saveLocked() }
@@ -331,7 +352,7 @@ func (q *JobQueue) prepareLocked(e *QueueEntry, cfg Config) error {
 		return err
 	}
 	for _, f := range e.Request.Files {
-		if err = os.WriteFile(filepath.Join(folder, f.Name), []byte(f.Content), 0600); err != nil {
+		if err = os.WriteFile(filepath.Join(folder, f.Name), f.bytes(), 0600); err != nil {
 			return err
 		}
 	}
@@ -363,7 +384,14 @@ func (q *JobQueue) pauseForQuit() error {
 	return nil
 }
 
-func (q *JobQueue) action(id, action string) (actionErr error) {
+func (q *JobQueue) action(id, action string) error {
+	return q.actionFrom(id, action, "")
+}
+
+func (q *JobQueue) actionFrom(id, action, from string) (actionErr error) {
+	if from != "" && action != "retry" {
+		return fmt.Errorf("시작 단계는 재시작 요청에서만 지정할 수 있습니다")
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if action == "pause" {
@@ -464,9 +492,26 @@ func (q *JobQueue) action(id, action string) (actionErr error) {
 			if e.worker != nil || (e.State != "Failed" && e.State != "Interrupted" && e.State != "Cancelled") {
 				return fmt.Errorf("실패·중단·취소 작업만 재시작할 수 있습니다")
 			}
+			var completedPrefix []string
+			if e.Job != nil {
+				completedPrefix = e.Job.CompletedStages
+			}
+			if from != "" {
+				index := -1
+				for i, stage := range e.Request.Stages {
+					if stage.Input == from {index=i;break}
+				}
+				if index < 0 || index > len(completedPrefix) {
+					return fmt.Errorf("검증된 선행 단계가 없거나 시작 단계가 잘못됐습니다")
+				}
+				for i:=0;i<index;i++ {
+					if completedPrefix[i]!=e.Request.Stages[i].Input {return fmt.Errorf("선행 단계의 완료 순서가 일치하지 않습니다")}
+				}
+				completedPrefix=completedPrefix[:index]
+			}
 			// A completed stage can only be resumed with its original resources.
             // Reject impossible retries instead of leaving them pending forever.
-            if (!e.AutoEligible || (e.Job!=nil&&e.Job.Folder!=""))&&(e.CPU>q.Limits.CPU||e.RAMMB>q.Limits.RAMMB){
+            if (e.ReviewedInput || !e.AutoEligible || (e.Job!=nil&&e.Job.Folder!=""))&&(e.CPU>q.Limits.CPU||e.RAMMB>q.Limits.RAMMB){
                 return fmt.Errorf("기존 Job의 CPU/RAM 예약이 현재 Queue 예산보다 큽니다. 새 Batch로 등록하세요")
             }
             for _,other:=range q.Jobs{
@@ -478,18 +523,20 @@ func (q *JobQueue) action(id, action string) (actionErr error) {
 				// Retry in a new folder; copy completed stages and all their artifacts. Never truncate old results.
 				old := e.Job
 				oldState, oldHeld := e.State, e.Held
+				oldAttempts := e.PreviousAttempts
 				defer func() {
 					if actionErr != nil {
 						e.Job = old
 						e.State = oldState
 						e.Held = oldHeld
+						e.PreviousAttempts = oldAttempts
 					}
 				}()
 				// Validate original XYZ and INP files as well: reusing edited
 				// geometries would invalidate the completed stages on retry.
 				for _, f := range e.Request.Files {
 					b, err := os.ReadFile(filepath.Join(old.Folder, f.Name))
-					if err != nil || string(b) != f.Content {
+					if err != nil || !bytes.Equal(b, f.bytes()) {
 						return fmt.Errorf("원본 XYZ/INP가 변경됐습니다. 수정된 계산은 새 Job으로 등록하세요: %s", f.Name)
 					}
 				}
@@ -514,7 +561,7 @@ func (q *JobQueue) action(id, action string) (actionErr error) {
 				for _, f := range e.Request.Files {
 					inputs[strings.ToLower(f.Name)] = true
 				}
-				for _, name := range old.CompletedStages {
+				for _, name := range completedPrefix {
 					completed[strings.ToLower(name)] = true
 				}
 				for _, f := range entries {
@@ -557,25 +604,8 @@ func (q *JobQueue) action(id, action string) (actionErr error) {
 						return closeErr
 					}
 				}
-				e.Job.CompletedStages = append([]string(nil), old.CompletedStages...)
-				for _, st := range e.Request.Stages {
-					done := false
-					for _, v := range old.CompletedStages {
-						if v == st.Input {
-							done = true
-						}
-					}
-					if !done {
-						stem := strings.TrimSuffix(st.Input, filepath.Ext(st.Input))
-						exts := []string{".out"}
-						if generated:=stageGeometry(st);generated!="" {exts=append(exts,strings.TrimPrefix(generated,stem))}
-						for _, ext := range exts {
-							if err := os.Remove(filepath.Join(e.Job.Folder, stem+ext)); err != nil && !os.IsNotExist(err) {
-								return err
-							}
-						}
-					}
-				}
+				e.Job.CompletedStages = append([]string(nil), completedPrefix...)
+				e.PreviousAttempts = append(e.PreviousAttempts, *old)
 			}
 			// Failed before creating a working folder: no artifacts to reuse.
 			if e.Job!=nil&&e.Job.Folder=="" {e.Job=nil}
@@ -624,6 +654,8 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
     case "/api/queue/resources":
 		if r.Method != "GET" { fail(w,405,"Method not allowed"); return }
 		respond(w,200,q.probeResources())
+	case "/api/queue/project":
+		q.projectRoute(w,r)
 	case "/api/queue/action":
 		if r.Method != "POST" {
 			fail(w, 405, "Method not allowed")
@@ -632,17 +664,18 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 		var x struct {
 			ID     string `json:"id"`
 			Action string `json:"action"`
+			From string `json:"from,omitempty"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&x) != nil {
 			fail(w, 400, "잘못된 요청")
 			return
 		}
-		if err := q.action(x.ID, x.Action); err != nil {
+		if err := q.actionFrom(x.ID, x.Action, x.From); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}
 		respond(w, 200, map[string]bool{"ok": true})
-	case "/api/queue/report", "/api/queue/results":
+	case "/api/queue/report", "/api/queue/results", "/api/queue/diagnosis":
 		if r.Method != "GET" {
 			fail(w, 405, "Method not allowed")
 			return
@@ -650,11 +683,12 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 		q.mu.Lock()
 		path := ""
 		for _, e := range q.Jobs {
-			if e.ID == r.URL.Query().Get("id") && e.Job != nil {
+			if e.ID == r.URL.Query().Get("id") && e.Job != nil && e.Job.Folder!="" {
 				name := "analysis.txt"
 				if r.URL.Path == "/api/queue/results" {
 					name = "results.json"
 				}
+				if r.URL.Path == "/api/queue/diagnosis" {name="FAILURE_ANALYSIS.txt"}
 				path = filepath.Join(e.Job.Folder, name)
 			}
 		}
@@ -723,11 +757,19 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 		previewing:=x.Review&&r.URL.Path=="/api/queue/preflight"
 		submitting:=x.Review&&r.URL.Path=="/api/queue"
 		if previewing {q.review=nil}
+		var engine reviewedEngine
+		var engineError error
+		if x.Review {
+			q.app.mu.Lock()
+			path := q.app.cfg.ORCAExe
+			q.app.mu.Unlock()
+			engine, engineError = identifyEngine(path)
+		}
 		var digest [32]byte
 		if x.Review {digest=x.fingerprint()}
 		if submitting {
 			review:=q.review
-			if review==nil||x.Approval!=review.Token||digest!=review.Digest||
+			if review==nil||engineError!=nil||review.Engine!=engine||x.Approval!=review.Token||digest!=review.Digest||
 				review.Active!=active||(active&&review.QueueLimits!=q.Limits) {
 				fail(w,409,"Batch 설정 또는 Queue 상태가 변경됐습니다. 최종 INP를 다시 검토하세요.")
 				return
@@ -790,14 +832,19 @@ func (a *App) queueRoute(w http.ResponseWriter, r *http.Request) {
 			reports = append(reports, p)
 			automatic := x.Auto != nil && x.Auto.Eligible[i]
 			allocations=append(allocations,allocationView{Label:req.Label,CPU:cpu,RAMMB:ram,Automatic:automatic})
-			entries = append(entries, &QueueEntry{ID: queueID(), Label: req.Label, State: "Pending", Request: req, CPU: cpu, RAMMB: ram, AutoResources: x.Auto != nil, AutoEligible: automatic, ReviewedInput: submitting})
+			entries = append(entries, &QueueEntry{ID: queueID(), Label: req.Label, State: "Pending", Request: req, CPU: cpu, RAMMB: ram, AutoResources: x.Auto != nil, AutoEligible: automatic, ReviewedInput: submitting, Engine: engine})
 		}
 		if r.URL.Path == "/api/queue/preflight" {
 			result:=map[string]interface{}{"ok": valid, "reports": reports, "limits":x.Limits, "allocations":allocations}
 			if previewing {
 				result["preview"]=queuePreview(x.Jobs)
+				if engineError != nil {
+					valid = false
+					result["ok"] = false
+					result["engineError"] = engineError.Error()
+				} else { result["engine"] = engine }
 				if valid {
-					q.review=&queueReview{Token:queueID(),Digest:digest,Jobs:x.Jobs,Limits:x.Limits,Active:active,QueueLimits:q.Limits}
+					q.review=&queueReview{Token:queueID(),Digest:digest,Jobs:x.Jobs,Limits:x.Limits,Active:active,QueueLimits:q.Limits,Engine:engine}
 					result["approval"]=q.review.Token
 				}
 			}
