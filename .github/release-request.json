@@ -1,9 +1,9 @@
 {
-  "tag": "v1.13.1",
+  "tag": "v1.13.2",
   "prerelease": false,
   "source": "approved-main-merge",
-  "summary": "User-approved stable patch for Batch dispersion/grid controls and M062X+D4 preflight rejection. Windows build e6a2ea2 passed; release smoke tests required. Licensed ORCA and separate browser regression execution unverified.",
+  "summary": "User-approved stable patch: preserve W2 and other presets during bulk settings, explicit selected preset replacement, request separate Explorer windows. Windows build for functional patch 45f3a44 passed; mandatory browser and Windows release gates. Licensed ORCA and interactive Explorer behavior not verified.",
   "release_type": "stable",
   "stable_release_blocked": false,
-  "previous_stable": "v1.13.0"
+  "previous_stable": "v1.13.1"
 }
