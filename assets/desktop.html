@@ -1323,8 +1323,9 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
   <label>SCF <select class="control" id="batch-bulk-scf"></select></label>
   <label>Optimization <select class="control" id="batch-bulk-opt"><option value="">유지</option><option value="TightOpt">TightOpt</option><option value="Opt">기본 수렴</option><option value="LooseOpt">LooseOpt</option></select></label>
  </div>
- <div class="batch-controls"><button class="btn small" id="batch-bulk-preview" disabled>변경 전후 비교</button><button class="btn small ghost" id="batch-apply">현재 프리셋 전체 적용</button><span class="batch-note">공통 설정 변경 시 각 단계의 Charge / Multiplicity를 유지합니다.</span></div>
+ <div class="batch-controls"><button class="btn small" id="batch-bulk-preview" disabled>공통 설정 검토 및 적용</button><span class="batch-note">기존 프리셋, 단계, Charge / Multiplicity를 유지하고 계산 조건만 변경합니다.</span></div>
 </details>
+<div class="batch-controls"><label>선택 분자 프리셋 변경 <select class="control" id="batch-replace-preset"><option value="">프리셋 직접 선택</option></select></label><button class="btn small ghost" id="batch-apply" type="button">프리셋 변경</button><span class="batch-note">공통 설정과 별개 · 선택한 자동 생성 초안만 다시 생성</span></div>
 <div class="batch-workbench">
  <aside class="batch-molecule-list" aria-label="Batch 분자 목록">
   <div class="batch-list-tools">
@@ -1911,6 +1912,7 @@ for(const group of GROUPS){
  for(const item of options)g.append(new Option(item.id+' · '+item.name,item.id));
  batchPreset.append(g);
 }
+for(const group of batchPreset.querySelectorAll("optgroup")) $("batch-replace-preset").append(group.cloneNode(true));
 batchPreset.onchange=()=>{
  const m=batchEditing,id=batchPreset.value;
  if(!m||!DATA.some(c=>c.id===id))return;
@@ -2498,10 +2500,15 @@ $('batch-auto').addEventListener('change',batchShowResourceMode);
 $('batch-files').onchange=async e=>{await batchImport([...e.target.files]);e.target.value=''};
 const batchDrop=$('batch-drop');batchDrop.ondragover=e=>{e.preventDefault();batchDrop.classList.add('over')};batchDrop.ondragleave=()=>batchDrop.classList.remove('over');batchDrop.ondrop=e=>{e.preventDefault();batchDrop.classList.remove('over');batchImport([...e.dataTransfer.files])};
 $('batch-apply').onclick=()=>{
- if(calc(active).hat){batchMessage('HAT은 일반 Workflow 실행을 사용하세요.',true);return}
- const candidates=batchMolecules.filter(m=>!m.custom);
- for(const m of candidates){m.presetId=active;batchCapture(m)}
- batchRenderMolecules();batchSaveDraft();batchMessage(candidates.length+'개 자동 생성 초안에 프리셋 적용 · Modified 초안 유지');
+ if(batchRequestBusy||batchImporting||batchReviewDialog.open)return;
+ const id=$('batch-replace-preset').value;
+ if(!id||!DATA.some(c=>c.id===id&&!c.hidden&&!c.hat)){batchMessage('변경할 프리셋을 직접 선택하세요.',true);return}
+ const candidates=batchMolecules.filter(m=>m.selected&&!m.custom&&m.presetId!==id);
+ if(!candidates.length){batchMessage('선택한 변경 대상이 없습니다. 기존 프리셋 및 Modified 초안 유지');return}
+ const summary=candidates.map(m=>m.original+' : '+(m.presetId||'Imported')+' → '+id).join('\n');
+ if(!confirm('선택 분자의 계산 단계와 INP를 다시 생성할까요?\n'+summary))return;
+ for(const m of candidates){m.presetId=id;batchCapture(m)}
+ batchRenderMolecules();batchSaveDraft();batchMessage(candidates.length+'개 선택 초안에 '+id+' 프리셋 적용 · Modified 및 미선택 초안 유지');
 };
 $('batch-check').onclick=()=>batchSubmit(false);$('batch-start').onclick=()=>batchSubmit(true);
 $('batch-pause').onclick=()=>batchAction('pause');$('batch-resume').onclick=()=>batchAction('resume');$('batch-stop').onclick=()=>{if(confirm('진행 중인 모든 Job을 중단하고 대기 작업도 중단할까요?'))batchAction('stopAll')};
