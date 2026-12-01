@@ -822,6 +822,7 @@ function renderWarning(){const c=calc(active);let w=[];let mem=num('cores',16)*n
  if(['B1','W1','W3','W4','W5'].includes(active)&&num('mult',1)!==1)w.push('Vertical T₁ TD-DFT 템플릿은 Singlet 기준 상태가 권장돼요.');
  if(active==='B7'&&num('mult',1)!==1)w.push('이 SOC 템플릿은 닫힌껍질 Singlet 기준 상태에 맞춰져 있어요.');
  if((['C1','C2'].includes(active)||addOnChecked('extra-spin',currentStageCode())||addOnChecked('extra-spinpop',currentStageCode()))&&effectiveChargeMult(currentStage(),currentStageCode()).mult===1)w.push('Singlet closed-shell이면 Spin Density가 0에 가까울 수 있어요.');
+ if(!c.glorius&&val('functional')==='M06-2X'&&val('dispersion')==='D4')w.push('M06-2X / D4는 ORCA 6에서 지원되지 않습니다. Dispersion을 None 또는 D3ZERO로 변경하세요.');
  if(active==='D3'&&num('atom1',0)===num('atom2',1))w.push('PES Scan에서 Atom i와 Atom j는 달라야 해요.');
  if(active==='D3'&&xyzAtomCount!==null&&(num('atom1',0)>=xyzAtomCount||num('atom2',0)>=xyzAtomCount))w.push('Scan 원자 번호가 XYZ 원자 개수를 초과했어요.');
  const state=effectiveChargeMult(currentStage(),currentStageCode());let ep=electronParityWarning(state.charge,state.mult);if(ep&& !['B3','C7'].includes(active))w.push(ep);
@@ -1317,6 +1318,8 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
   <label>Basis Set <select class="control" id="batch-bulk-basis"></select></label>
   <label>Solvation <select class="control" id="batch-bulk-solvmodel"></select></label>
   <label>Solvent <select class="control" id="batch-bulk-solvent"></select></label>
+  <label>Dispersion <select class="control" id="batch-bulk-dispersion"></select></label>
+  <label>Integration Grid <select class="control" id="batch-bulk-grid"><option value="">유지</option><option value="Auto">Auto · M06-2X는 DEFGRID3</option><option>DEFGRID1</option><option>DEFGRID2</option><option>DEFGRID3</option></select></label>
   <label>SCF <select class="control" id="batch-bulk-scf"></select></label>
   <label>Optimization <select class="control" id="batch-bulk-opt"><option value="">유지</option><option value="TightOpt">TightOpt</option><option value="Opt">기본 수렴</option><option value="LooseOpt">LooseOpt</option></select></label>
  </div>
@@ -2084,7 +2087,7 @@ function batchReview(options){
   batchReviewDialog.showModal();
  });
 }
-const batchBulkFields={functional:'functional',basis:'basis',solvmodel:'solvmodel',solvent:'solvent',scf:'scf'};
+const batchBulkFields={functional:'functional',basis:'basis',solvmodel:'solvmodel',solvent:'solvent',dispersion:'dispersion',scf:'scf'};
 for(const [field,source] of Object.entries(batchBulkFields)){
  const dst=$('batch-bulk-'+field);
  dst.add(new Option('유지','',true,true));
@@ -2097,7 +2100,7 @@ const batchSCFToken=/^(LooseSCF|NormalSCF|MediumSCF|TightSCF|VeryTightSCF|Extrem
 const batchOptThreshold=/^(LooseOpt|NormalOpt|TightOpt|VeryTightOpt)$/i;
 
 function batchPatchInput(inp,changes){
- const {functional,basis,solvmodel,solvent,scf,opt}=changes;
+ const {functional,basis,solvmodel,solvent,scf,opt,dispersion,grid}=changes;
  const tokens=batchKeywords(inp);
  if(!tokens.length)throw Error('ORCA ! 키워드 줄이 없습니다.');
  const oldFunction=tokens.filter(t=>batchFunctionalTokens.has(orcaFunctionalKeyword(t).toLowerCase()));
@@ -2118,7 +2121,23 @@ function batchPatchInput(inp,changes){
   if(basis&&oldBasis.length!==1&&oldFunction[0]?.toLowerCase()!=='r2scan-3c')throw Error('기존 Basis Set을 안전하게 구분할 수 없습니다.');
   remove(batchBasisToken);if(basis)additions.push(basis);
  }
- if(functional&&(composite||level.toLowerCase()==='wb97x-d3'))remove(t=>/^D(?:2|3(?:BJ|ZERO)?|4)$/i.test(t));
+ const builtInDispersion=composite||level.toLowerCase()==='wb97x-d3';
+ const dispersionToken=t=>/^D(?:2|3(?:BJ|ZERO)?|4)$/i.test(t);
+ if(dispersion){
+  if(hasBlock('method')||hasBlock('disp')||hasBlock('dftd3')||hasBlock('dftd4'))throw Error('개별 분산 보정 블록이 있습니다. 개별 INP에서 편집하세요.');
+  if(!['None','D3BJ','D3ZERO','D4'].includes(dispersion))throw Error('지원하지 않는 Dispersion 설정입니다.');
+  if(builtInDispersion&&dispersion!=='None')throw Error('자체 분산 보정이 포함된 Functional에는 별도 보정을 추가할 수 없습니다.');
+  remove(dispersionToken);if(dispersion!=='None')additions.push(dispersion);
+ }else if(functional&&builtInDispersion)remove(dispersionToken);
+ if(grid){
+  if(hasBlock('method')||tokens.some(t=>/^(?:Grid|FinalGrid|GridX|FinalGridX)\d+$/i.test(t)))throw Error('개별 적분 격자 설정이 있습니다. 개별 INP에서 편집하세요.');
+  if(!['Auto','DEFGRID1','DEFGRID2','DEFGRID3'].includes(grid))throw Error('지원하지 않는 Integration Grid입니다.');
+  remove(t=>/^DEFGRID[123]$/i.test(t));
+  if(grid==='Auto'){if(level.toLowerCase()==='m062x')additions.push('DEFGRID3');}
+  else additions.push(grid);
+ }
+ const finalTokens=tokens.filter(t=>!removals.has(t.toLowerCase())).concat(additions);
+ if(level.toLowerCase()==='m062x'&&finalTokens.some(t=>/^D4$/i.test(t)))throw Error('M06-2X / D4 조합은 ORCA 6에서 지원되지 않습니다. Dispersion을 None 또는 D3ZERO로 변경하세요.');
  if(solvmodel||solvent){
   const old=tokens.filter(t=>batchSolventToken.test(t));
   if(old.length>1||hasBlock('cpcm')||tokens.some(t=>/^(cpcm|smd)$/i.test(t)))throw Error('개별 용매 블록이 있습니다. 개별 INP에서 편집하세요.');
@@ -2152,7 +2171,7 @@ function batchPatchInput(inp,changes){
 $('batch-bulk-preview').onclick=async()=>{
  if(batchReviewDialog.open||batchRequestBusy||batchImporting)return;
  const selected=batchMolecules.filter(m=>m.selected);
- const changes=Object.fromEntries([...Object.keys(batchBulkFields),'opt'].map(field=>[field,$('batch-bulk-'+field).value]));
+ const changes=Object.fromEntries([...Object.keys(batchBulkFields),'opt','grid'].map(field=>[field,$('batch-bulk-'+field).value]));
  if(!Object.values(changes).some(Boolean)){batchMessage('변경할 공통 설정을 선택하세요.',true);return}
  try{
   const pending=[];
@@ -2160,7 +2179,7 @@ $('batch-bulk-preview').onclick=async()=>{
    if(st.goat)continue;
    const file=batchInput(m,st.input),ref=m.reference.find(x=>x.name===file.name);
    try{
-    if((st.stationary||st.compositeFrom||calc(m.presetId).glorius)&&Object.values(changes).some(Boolean)){
+    if((st.compositeFrom||calc(m.presetId).glorius||(st.stationary&&m.presetId!=='E5'))&&Object.values(changes).some(Boolean)){
      throw Error('Glorius 문헌 수준이 고정되어 있습니다. 일반 프리셋을 선택해 주세요.');
     }
     const after=batchPatchInput(file.content,changes);
