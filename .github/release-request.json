@@ -1,9 +1,9 @@
 {
-  "tag": "v1.11.0",
+  "tag": "v1.13.0",
   "prerelease": false,
   "source": "approved-main-merge",
-  "summary": "User-approved Stable release of the verified Batch final INP editor. Windows and Chromium passed on e64328d. Licensed ORCA calculation was unavailable.",
+  "summary": "User-approved stable publication after integrating RC.2 history (PR #61) and E5 reduction potential workflow; versioned Windows build and smoke test required before publication. Licensed ORCA calculations remain unverified.",
   "release_type": "stable",
   "stable_release_blocked": false,
-  "previous_stable": "v1.10.0"
+  "previous_stable": "v1.11.0"
 }
