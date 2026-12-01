@@ -38,3 +38,24 @@ func TestPreflightMemoryWarning(t *testing.T){
  r:=testReq(0,1);r.Files[1].Content=strings.Replace(r.Files[1].Content,"%maxcore 3000","%maxcore 5000",1)
  got:=preflight(r);if !got.OK||len(got.Warnings)==0{t.Fatalf("missing warning: %+v",got)}
 }
+
+func TestPreflightM062XDispersion(t *testing.T) {
+ for _,tc:=range []struct{method string; ok bool}{
+  {"M062X D4",false},
+  {"M06-2X d4",false},
+  {"M062X DEFGRID3",true},
+  {"M062X D3ZERO DEFGRID3",true},
+  {"PBE0 D4",true},
+  {"M062X DEFGRID3 # D4 is not active",true},
+ } {
+  req:=testReq(0,1)
+  if strings.Contains(tc.method,"#") {
+   req.Files[1].Content=strings.Replace(req.Files[1].Content,"PBE0 def2-SVP Opt","def2-SVP Opt "+tc.method,1)
+  }else{
+   req.Files[1].Content=strings.Replace(req.Files[1].Content,"PBE0",tc.method,1)
+  }
+  got:=preflight(req)
+  if got.OK!=tc.ok{t.Fatalf("%s: %+v",tc.method,got)}
+  if !tc.ok&&!strings.Contains(strings.Join(got.Errors," "),"D4"){t.Fatalf("missing dispersion diagnosis: %+v",got)}
+ }
+}
