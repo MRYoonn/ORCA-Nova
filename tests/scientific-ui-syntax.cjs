@@ -49,3 +49,42 @@ const vertical=td.replace(' Opt ',' ');
 assert.equal(novaMetaGradientInput(vertical),vertical);
 `,ctx);
 console.log('PASS meta-GGA root-opt LibXC generation and bulk functional round-trip; UKS and vertical unchanged');
+
+
+// Research workflows: execute the actual registry and charge-state helpers.
+const groupsSource=html.slice(html.indexOf('const GROUPS=['),html.indexOf('// One user-selected CPU budget'));
+const stateSource=html.slice(html.indexOf('function reductionState('),html.indexOf('// The literature/UI spelling'));
+const researchStates=vm.createContext({assert,num:(id,d)=>id==='charge'?0:1,stageOptions:s=>s[5]||{}});
+vm.runInContext(groupsSource+'\n'+stateSource+String.raw`
+for (const id of ['E6','E8','E9','E10','E11']){
+ const method=DATA.find(m=>m.id===id);
+ assert(method&&method.researchRedox,'missing '+id);
+ for (const [i,s] of method.steps.entries()){
+  const opts=s[5]||{};
+  if(Number.isInteger(opts.from))assert(opts.from<i,'invalid geometry dependency');
+  const state=effectiveChargeMult(s,s[1]);
+  assert.equal(state.charge,opts.oxidation?1:opts.reduction?-1:0);
+  assert.equal(state.mult,opts.oxidation||opts.reduction?2:1);
+  if(s[1]==='A2')assert(opts.pureSP);
+ }
+}
+`,researchStates);
+assert(html.includes("!opts.pureSP&&addOnChecked('extra-freq',base)"),'vertical SP must not inherit Freq');
+const nodes=new Map();
+function node(id){if(!nodes.has(id))nodes.set(id,{value:'',textContent:'',tagName:'INPUT',addEventListener(){}});return nodes.get(id);}
+const research=html.slice(html.indexOf('const researchKcal='),html.indexOf('function pcetEstimate('));
+const researchCtx=vm.createContext({$:node,document:{querySelectorAll:()=>[]}});
+vm.runInContext(research,researchCtx);
+function runResearch(id,values){
+ for(const [k,v] of Object.entries(values))node('rm-'+id+'-'+k).value=String(v);
+ node('rm-'+id+'-run').onclick();
+ return node('rm-'+id+'-out').textContent;
+}
+assert.match(runResearch('set',{ox:0.2,red:1.2,context:'MeCN Fc'}),/-23\.0605/);
+assert.match(runResearch('eff',{pka:0,e:0,c:50,t:298.15,b:89,context:'test'}),/39\.0000/);
+assert.match(runResearch('binding',{a:-1,b:-2,ab:-3,c:-4,ac:-5,bconc:1,cconc:1,t:298.15,context:'1 M'}),/33\.3333 \/ 33\.3333 \/ 33\.3333/);
+assert.match(runResearch('binding',{bconc:-1}),/오류/);
+assert.match(runResearch('marcus',{aa:-1,bb:-2,ab:-0.99,ba:-1.98,lambda:20,dg:-10,context:'test'}),/1\.2500/);
+assert.match(runResearch('marcus',{lambda:0}),/오류/);
+assert.match(runResearch('pt',{xh:-2,b:-1,x:-1,bh:-2,pka:10,t:298.15,context:'test'}),/10\.0000/);
+console.log('PASS research workflow state/dependency guards and manual thermochemistry calculators');
