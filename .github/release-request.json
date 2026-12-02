@@ -1,9 +1,9 @@
 {
-  "tag": "v1.13.2",
+  "tag": "v1.13.3",
   "prerelease": false,
   "source": "approved-main-merge",
-  "summary": "User-approved stable patch: preserve W2 and other presets during bulk settings, explicit selected preset replacement, request separate Explorer windows. Windows build for functional patch 45f3a44 passed; mandatory browser and Windows release gates. Licensed ORCA and interactive Explorer behavior not verified.",
+  "summary": "User-approved stable patch for TD-DFT meta-GGA gradient compatibility, LibXC input generation, backend preflight, Batch edits and targeted diagnostics. Windows build 6aefa156 passed. Browser regression and packaged Windows smoke tests required; licensed ORCA execution unverified.",
   "release_type": "stable",
   "stable_release_blocked": false,
-  "previous_stable": "v1.13.1"
+  "previous_stable": "v1.13.2"
 }
