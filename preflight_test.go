@@ -59,3 +59,28 @@ func TestPreflightM062XDispersion(t *testing.T) {
   if !tc.ok&&!strings.Contains(strings.Join(got.Errors," "),"D4"){t.Fatalf("missing dispersion diagnosis: %+v",got)}
  }
 }
+
+func TestPreflightTDMetaGradient(t *testing.T){
+ const td="\n%tddft\n NRoots 5\n IRoot 1\nend\n"
+ const lib="\n%method\n Method DFT\n Exchange hyb_mgga_x_m06_2x\n Correlation mgga_c_m06_2x\nend\n"
+ for _,tc:=range []struct{name,method,blocks string;ok bool}{
+  {"native-root","M062X Opt DEFGRID3",td,false},
+  {"alias-root","M06-2X TightOpt DEFGRID3",td,false},
+  {"native-tpssh","TPSSh Opt",td,false},
+  {"composite-root","r2SCAN-3c Opt",td,false},
+  {"libxc-root","Opt DEFGRID3",lib+td,true},
+  {"libxc-dispersion","Opt DEFGRID3 D3ZERO",lib+td,false},
+  {"normal-uks","UKS M062X Opt DEFGRID3","",true},
+  {"vertical","M062X DEFGRID3",td,true},
+  {"gga-root","PBE0 Opt",td,true},
+  {"comment-only","M062X Opt DEFGRID3","\n# %tddft\n",true},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   req:=testReq(0,1)
+   req.Files[1].Content="! "+tc.method+" def2-SVP\n"+tc.blocks+"* xyzfile 0 1 water.xyz\n"
+   got:=preflight(req)
+   if got.OK!=tc.ok{t.Fatalf("%+v",got)}
+   if !tc.ok&&!strings.Contains(strings.Join(got.Errors," "),"TD-DFT"){t.Fatalf("missing TD-DFT diagnosis: %+v",got)}
+  })
+ }
+}
