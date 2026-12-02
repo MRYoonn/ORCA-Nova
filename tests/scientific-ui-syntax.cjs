@@ -88,3 +88,32 @@ assert.match(runResearch('marcus',{aa:-1,bb:-2,ab:-0.99,ba:-1.98,lambda:20,dg:-1
 assert.match(runResearch('marcus',{lambda:0}),/오류/);
 assert.match(runResearch('pt',{xh:-2,b:-1,x:-1,bh:-2,pka:10,t:298.15,context:'test'}),/10\.0000/);
 console.log('PASS research workflow state/dependency guards and manual thermochemistry calculators');
+
+
+const multiCtx=vm.createContext({assert});
+const multiSource=html.slice(html.indexOf('const multiSpeciesModes='),html.indexOf('function multiSpeciesRender('));
+const compareSource=html.slice(html.indexOf('function comparableEnergy('),html.indexOf('const batchReactionCoefficients='));
+const reactionSource=html.slice(html.indexOf('function reactionDifference('),html.indexOf("$('batch-reaction-run').onclick="));
+const associationSource=html.slice(html.indexOf('function multiSpeciesAssociation('),html.indexOf("$('assoc-out-run').onclick="));
+vm.runInContext(multiSource+'\n'+compareSource+'\n'+reactionSource+'\n'+associationSource+String.raw`
+const xyz=(...symbols)=>symbols.length+'\nfixture\n'+symbols.map((s,i)=>s+' '+i+' 0 0').join('\n');
+const entry=(role,atoms,charge,mult)=>({role,xyz:xyz(...atoms),charge,mult});
+const set=[entry('A',['Ir'],1,1),entry('B',['H','H'],0,1),entry('C',['He'],0,1),entry('AB',['Ir','H','H'],1,1),entry('AC',['Ir','He'],1,1)];
+assert.equal(multiSpeciesValidate('binding',set,true).length,5);
+assert.throws(()=>multiSpeciesValidate('binding',set.map(e=>e.role==='AB'?{...e,charge:0,mult:2}:e),false),/불균형/);
+assert.throws(()=>multiSpeciesValidate('binding',set.map(e=>e.role==='B'?{...e,mult:2}:e),false),/불일치/);
+assert.throws(()=>multiSpeciesValidate('binding',set.map(e=>e.role==='AB'?{...e,mult:3}:e),true),/singlet/);
+const pcet=[entry('XH',['H','H'],0,1),entry('XHox',['H','H'],1,2),entry('Xdep',['H'],-1,1),entry('Xrad',['H'],0,2)];
+assert.equal(multiSpeciesValidate('pcet',pcet,false).length,4);
+assert.throws(()=>multiSpeciesValidate('pcet',pcet.map(e=>e.role==='Xrad'?{...e,xyz:xyz('H','H','H')}:e),false),/불균형/);
+const row=(key,formula,charge,g)=>({key,analysis:{Status:'Completed',Normal:true,SCFConverged:true,MolecularFormula:formula,Charge:charge,Multiplicity:1,Settings:'test',Temperature:298.15,ImaginaryCount:0,Gibbs:g}});
+const rows={A:row('A','Ir',1,-1),B:row('B','H2',0,-2),C:row('C','He',0,-3),AB:row('AB','H2Ir',1,-3),AC:row('AC','HeIr',1,-4),ABC:row('ABC','H2HeIr',1,-6)};
+const z=multiSpeciesAssociation(rows,'1m',1,1);
+assert.deepEqual(z.population,[25,25,25,25]);
+const corrected=multiSpeciesAssociation(rows,'1atm',null,null);
+assert(Math.abs(corrected.ab+1.894)<0.005);
+assert(Math.abs(corrected.abc-2*corrected.ab)<1e-8);
+assert.throws(()=>multiSpeciesAssociation({...rows,AB:{...rows.AB,analysis:{...rows.AB.analysis,ImaginaryCount:1}}},'1m',null,null),/최소점/);
+assert.throws(()=>multiSpeciesAssociation(rows,'1m',-1,1),/농도/);
+`,multiCtx);
+console.log('PASS multi-species charge/atom balance, stationary point and association standard-state guards');
