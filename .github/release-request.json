@@ -1,9 +1,9 @@
 {
-  "tag": "v1.13.3",
+  "tag": "v1.14.0",
   "prerelease": false,
   "source": "approved-main-merge",
-  "summary": "User-approved stable patch for TD-DFT meta-GGA gradient compatibility, LibXC input generation, backend preflight, Batch edits and targeted diagnostics. Windows build 6aefa156 passed. Browser regression and packaged Windows smoke tests required; licensed ORCA execution unverified.",
+  "summary": "User-authorized stable release of PR #62: redox workflows, manual thermochemistry, multi-species Batch and OUT-based association. PR Windows build, packaged executable/API smoke and browser regression passed. The versioned release must pass its own gates; licensed ORCA not validated.",
   "release_type": "stable",
   "stable_release_blocked": false,
-  "previous_stable": "v1.13.2"
+  "previous_stable": "v1.13.3"
 }
