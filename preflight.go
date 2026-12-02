@@ -111,6 +111,7 @@ func preflight(req RunRequest) PreflightReport {
    artifacts[stem+".gbw"]=true
    if k["freq"]||k["anfreq"]||k["numfreq"]{artifacts[stem+".hess"]=true}
    if generated:=stageGeometry(st);generated!=""{artifacts[strings.ToLower(generated)]=true}
+   if err:=validateTDGradientMethod(inp,k);err!=nil{bad(prefix+err.Error())}
    if k["m062x"]&&k["d4"] {bad(prefix+"M06-2X (M062X) / D4 조합은 ORCA 6에서 지원되지 않습니다. Dispersion을 None 또는 D3ZERO로 변경하세요.")}
    if k["m062x"]&&!k["defgrid3"] {
     r.Warnings=append(r.Warnings,prefix+"M062X는 적분 격자에 민감합니다. DEFGRID3를 검토하세요.")
@@ -149,4 +150,23 @@ func preflight(req RunRequest) PreflightReport {
   earlier[strings.ToLower(st.Input)]=st
  }
  return r
+}
+
+var tdGradientBlock = regexp.MustCompile("(?im)^[\\t ]*%tddft\\b")
+var metaLibXCDefinition = regexp.MustCompile("(?im)^[\\t ]*(?:exchange[\\t ]+hyb_mgga_x_m06_2x|functional[\\t ]+hyb_mgga_xc_tpssh)\\b")
+
+// Reject known incompatible native meta-GGA TD gradients before any stage runs.
+// Ordinary UKS geometry optimization and vertical TD-DFT are unaffected.
+func validateTDGradientMethod(inp string,k map[string]bool) error {
+ code:=regexp.MustCompile("#[^\\r\\n]*").ReplaceAllString(inp,"")
+ if !tdGradientBlock.MatchString(code)||!(k["opt"]||k["tightopt"]||k["looseopt"]||k["normalopt"]||k["verytightopt"]||k["optts"]||k["engrad"]||k["numgrad"]){return nil}
+ for _,method:=range []string{"m062x","m06-2x","tpssh","m06","m06l","tpss","r2scan","r2scan-3c","scan","pw6b95"} {
+  if k[method] {return fmt.Errorf("TD-DFT Root Opt / %s: ORCA 6의 native meta-GGA gradient는 호환되지 않습니다. M06-2X/TPSSh의 LibXC %%method 정의를 사용하거나 W2/B3를 선택하세요.",method)}
+ }
+ if metaLibXCDefinition.MatchString(code){
+  for _,disp:=range []string{"d2","d3","d3bj","d3zero","d4"} {
+   if k[disp]{return fmt.Errorf("TD-DFT LibXC meta-GGA / %s: 명시적 %%method와 분산 보정의 자동 파라미터 조합은 검증되지 않았습니다. Dispersion을 None으로 변경하세요.",disp)}
+  }
+ }
+ return nil
 }
