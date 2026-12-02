@@ -701,6 +701,40 @@ function orcaFunctionalKeyword(fn){return orca6FunctionalLookup.get(fn.toLowerCa
 function normalizeORCAInput(inp){
  return inp.replace(/^[\t ]*![^#\r\n]*/gm,line=>line.replace(/[^\s!]+/g,token=>{const keyword=orcaFunctionalKeyword(token);return keyword.toLowerCase()===token.toLowerCase()?token:keyword}));
 }
+// ORCA 6.0 TD-DFT gradients require the LibXC implementation of meta-GGAs.
+// Only rewrite an unambiguous native token; never rewrite a user's %method.
+const novaMetaGradientBlocks={
+ m062x:'%method\n  Method DFT\n  Exchange hyb_mgga_x_m06_2x\n  Correlation mgga_c_m06_2x\nend',
+ tpssh:'%method\n  Method DFT\n  Functional hyb_mgga_xc_tpssh\nend'
+};
+function novaTDGradient(inp){
+ const code=inp.replace(/#[^\r\n]*/g,'');
+ const keywords=(code.match(/^[\t ]*![^\r\n]*/gm)||[]).join(' ');
+ return /^[\t ]*%tddft\b/im.test(code)&&/\b(?:Opt|TightOpt|LooseOpt|NormalOpt|VeryTightOpt|OptTS|EnGrad|NumGrad)\b/i.test(keywords);
+}
+function novaMetaGradientInput(inp){
+ if(!novaTDGradient(inp)||/^[\t ]*%method\b/im.test(inp))return inp;
+ let selected='';
+ const changed=inp.replace(/^[\t ]*![^#\r\n]*/gm,line=>line.replace(/[^\s!]+/g,t=>{
+  const key=orcaFunctionalKeyword(t).toLowerCase();
+  if(!Object.hasOwn(novaMetaGradientBlocks,key))return t;
+  if(selected)throw Error('TD-DFT Functional을 하나만 지정하세요.');
+  selected=key;return '';
+ }));
+ if(!selected)return inp;
+ return changed.replace(/(\r?\n)(?=[\t ]*%tddft\b)/i,'$1'+novaMetaGradientBlocks[selected]+'\n\n');
+}
+// Round-trip only the exact generated blocks, so common settings can still
+// change functional/grid without touching arbitrary user-defined %method.
+function novaRestoreMetaGradient(inp){
+ if(!novaTDGradient(inp))return inp;
+ for(const [key,block] of Object.entries(novaMetaGradientBlocks)){
+  const normalized=inp.replace(/\r\n/g,'\n');
+  if(normalized.split(block+'\n\n').length!==2)continue;
+  return normalized.replace(block+'\n\n','').replace(/^[\t ]*!/, '! '+orcaFunctionalKeyword(key)+' ');
+ }
+ return inp;
+}
 function gloriusInput(stageIndex,autoPreview){
  const st=stages()[stageIndex],opts=stageOptions(st),base=st[1],{charge,mult}=effectiveChargeMult(st,base);
  const allocation=autoPreview?singleDraftResources():null;
@@ -783,7 +817,7 @@ function buildInput(stageIndex=activeStage,autoPreview=true){
  if(c.hat&&base==='D2')lines.push('','%irc','  Direction both','end');
   if(base==='D3')lines.push('','%geom','  Scan',`    B ${Math.max(0,Math.floor(num('atom1',0)))} ${Math.max(0,Math.floor(num('atom2',1)))} = ${num('startdist',1.4)}, ${num('enddist',2.5)}, ${Math.max(2,Math.floor(num('steps',12)))}`,'  end','end');
  lines.push('',`* xyzfile ${charge} ${mult} ${file}`,'');
- return lines.join('\n')
+ return novaMetaGradientInput(lines.join('\n'))
 }
 function activeInfo(){const c=calc(active),st=currentStage(),base=st[1];const transfer=!$('triplet-panel').hidden;
  $('reduction-panel').hidden=active!=='E5';
@@ -823,6 +857,8 @@ function renderWarning(){const c=calc(active);let w=[];let mem=num('cores',16)*n
  if(active==='B7'&&num('mult',1)!==1)w.push('이 SOC 템플릿은 닫힌껍질 Singlet 기준 상태에 맞춰져 있어요.');
  if((['C1','C2'].includes(active)||addOnChecked('extra-spin',currentStageCode())||addOnChecked('extra-spinpop',currentStageCode()))&&effectiveChargeMult(currentStage(),currentStageCode()).mult===1)w.push('Singlet closed-shell이면 Spin Density가 0에 가까울 수 있어요.');
  if(!c.glorius&&val('functional')==='M06-2X'&&val('dispersion')==='D4')w.push('M06-2X / D4는 ORCA 6에서 지원되지 않습니다. Dispersion을 None 또는 D3ZERO로 변경하세요.');
+ if(['W3','W4','W5'].includes(active)&&['M06-2X','TPSSh'].includes(val('functional')))w.push('TD-DFT Root Opt: LibXC %method를 자동 생성합니다. 분산 보정은 None으로 설정하고 최종 INP를 검토하세요. 실제 엔진 검증 필요.');
+ if(['W3','W4','W5'].includes(active)&&val('functional')==='r2SCAN-3c')w.push('r2SCAN-3c의 TD-DFT Root Opt는 검증되지 않아 실행을 차단합니다. W2 또는 다른 Functional을 선택하세요.');
  if(active==='D3'&&num('atom1',0)===num('atom2',1))w.push('PES Scan에서 Atom i와 Atom j는 달라야 해요.');
  if(active==='D3'&&xyzAtomCount!==null&&(num('atom1',0)>=xyzAtomCount||num('atom2',0)>=xyzAtomCount))w.push('Scan 원자 번호가 XYZ 원자 개수를 초과했어요.');
  const state=effectiveChargeMult(currentStage(),currentStageCode());let ep=electronParityWarning(state.charge,state.mult);if(ep&& !['B3','C7'].includes(active))w.push(ep);
@@ -2102,6 +2138,7 @@ const batchSCFToken=/^(LooseSCF|NormalSCF|MediumSCF|TightSCF|VeryTightSCF|Extrem
 const batchOptThreshold=/^(LooseOpt|NormalOpt|TightOpt|VeryTightOpt)$/i;
 
 function batchPatchInput(inp,changes){
+ inp=novaRestoreMetaGradient(inp);
  const {functional,basis,solvmodel,solvent,scf,opt,dispersion,grid}=changes;
  const tokens=batchKeywords(inp);
  if(!tokens.length)throw Error('ORCA ! 키워드 줄이 없습니다.');
@@ -2164,11 +2201,11 @@ function batchPatchInput(inp,changes){
   if(opt!=='Opt')additions.push(opt);
  }
  let first=true;
- return inp.replace(/^[\t ]*![^#\r\n]*/gm,line=>{
+ return novaMetaGradientInput(inp.replace(/^[\t ]*![^#\r\n]*/gm,line=>{
   const clean=line.replace(/[^\s!]+/g,token=>removals.has(token.toLowerCase())?'':token).trimEnd();
   const output=first&&additions.length?clean+' '+additions.join(' '):clean;
   first=false;return output+(line.endsWith(' ')&&output!==line?' ':'');
- });
+ }));
 }
 $('batch-bulk-preview').onclick=async()=>{
  if(batchReviewDialog.open||batchRequestBusy||batchImporting)return;
