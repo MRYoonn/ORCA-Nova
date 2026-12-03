@@ -207,6 +207,8 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/preset-notes":
+		a.presetNotesRoute(w, r)
 	case "/api/acceptance/plan":
 		a.acceptanceRoute(w,r)
 	case "/api/research/atom-labels":
