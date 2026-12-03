@@ -1,9 +1,9 @@
 {
-  "tag": "v1.14.0",
+  "tag": "v1.14.1",
   "prerelease": false,
   "source": "approved-main-merge",
-  "summary": "User-authorized stable release of PR #62: redox workflows, manual thermochemistry, multi-species Batch and OUT-based association. PR Windows build, packaged executable/API smoke and browser regression passed. The versioned release must pass its own gates; licensed ORCA not validated.",
+  "summary": "User-authorized stable patch for persistent editable preset notes. Require preset-note browser regression, backend tests and packaged Windows EXE smoke before publication.",
   "release_type": "stable",
   "stable_release_blocked": false,
-  "previous_stable": "v1.13.3"
+  "previous_stable": "v1.14.0"
 }
