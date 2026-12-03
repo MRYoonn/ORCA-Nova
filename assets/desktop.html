@@ -375,6 +375,10 @@
 </section></main></div></div>
 <div class="tooltip" id="tooltip" role="tooltip"></div><div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-bg" id="modal-bg" aria-hidden="true"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><h3 id="modal-title">CMD 실행 안내</h3><div id="modal-content"></div><div class="modal-actions"><button class="btn ghost" id="modal-close">닫기</button><button class="btn primary" id="modal-copy">CMD 명령 복사</button></div></div></div>
+<dialog id="preset-note-dialog" aria-labelledby="preset-note-title"><h3 id="preset-note-title"></h3><label for="preset-note-value">개인 메모 (최대 1000자)</label><textarea id="preset-note-value" class="control" rows="5" maxlength="2000" placeholder="예: ZnI₂ triplet 비교 · M06-2X / CPCM"></textarea><div id="preset-note-status" role="status"></div><div class="preset-note-actions"><button type="button" class="btn ghost" id="preset-note-delete">삭제</button><button type="button" class="btn ghost" id="preset-note-cancel">취소</button><button type="button" class="btn" id="preset-note-save">저장</button></div></dialog>
+<style>
+.preset-entry,.nav-note-entry{position:relative;min-width:0;display:flex;align-items:stretch;gap:3px}.preset-entry>.preset-item,.nav-note-entry>.nav-item{flex:1;min-width:0;width:100%}.preset-entry[hidden]{display:none!important}.preset-note-edit{flex:none;align-self:center;border:1px solid #3b5168;border-radius:6px;background:#172436;color:#a8bfd7;padding:4px 6px;font-size:13px;cursor:pointer}.preset-note-edit[data-has-note="true"]{color:#91d9d0;border-color:#4b8c88}.preset-personal-note{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#91d9d0;font-size:10px;font-weight:400}.preset-personal-note[hidden]{display:none!important}#preset-note-dialog{width:min(480px,90vw);border:1px solid #425d75;border-radius:12px;background:#172436;color:#ebf3ff;padding:18px}#preset-note-dialog::backdrop{background:#0008}#preset-note-dialog textarea{display:block;width:100%;margin:8px 0;resize:vertical}#preset-note-status{font-size:11px;color:#b3cbe1;min-height:20px}.preset-note-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+</style>
 <script>
 'use strict';
 
@@ -529,15 +533,84 @@ const PRESET_CATEGORIES=[
  {id:'preset',name:'프리셋',note:'일반 설정 · 원하는 Method로 수정 가능'}
 ];
 let presetFilter='recommended';
+let personalPresetNotes=Object.create(null),presetNotesReady=false,presetNotesBusy=false,presetNoteEditing='';
+function presetNote(key){return personalPresetNotes[key]||''}
+function presetNotePreview(key){return presetNote(key).replace(/\s+/g,' ').trim()}
+function presetNoteLabel(key){return presetNotePreview(key)||'메모 추가'}
+function presetNoteButton(key,title){
+ return '<button type="button" class="preset-note-edit" data-note-key="'+esc(key)+'" aria-label="'+esc(title+' 개인 메모 수정')+'" title="'+esc(presetNoteLabel(key))+'">✎</button>';
+}
+function presetNoteText(key){
+ const note=presetNotePreview(key);
+ return '<span class="preset-personal-note" data-note-text="'+esc(key)+'" title="'+esc(presetNote(key))+'"'+(note?'':' hidden')+'>'+esc(note)+'</span>';
+}
+function renderPersonalPresetNotes(){
+ for(const el of document.querySelectorAll('[data-note-text]')){
+  const key=el.dataset.noteText;el.textContent=presetNotePreview(key);el.title=presetNote(key);el.hidden=!el.textContent;
+ }
+ for(const el of document.querySelectorAll('[data-note-key]')){
+  el.title=presetNoteLabel(el.dataset.noteKey);el.dataset.hasNote=String(!!presetNote(el.dataset.noteKey));
+ }
+ for(const id of ['batch-editor-preset','batch-replace-preset']){
+  const select=$(id);if(!select)continue;
+  for(const opt of select.options){
+   const c=DATA.find(x=>x.id===opt.value);if(!c)continue;
+   const note=presetNotePreview('calc:'+c.id);
+   opt.textContent=c.id+' · '+c.name+(note?' — '+note.slice(0,80):'');
+   opt.title=presetNote('calc:'+c.id);
+  }
+ }
+ updatePresetFilter();
+}
+function bindPresetNoteButtons(root){
+ for(const b of root.querySelectorAll('[data-note-key]')){
+  b.dataset.hasNote=String(!!presetNote(b.dataset.noteKey));
+  b.onclick=e=>{e.stopPropagation();openPresetNote(b.dataset.noteKey,b)};
+ }
+}
+function openPresetNote(key,trigger){
+ if(!presetNotesReady){toast('개인 메모를 불러오지 못했습니다. 앱 연결을 확인하세요.');return}
+ if(presetNotesBusy)return;
+ const [type,id]=key.split(':');
+ const name=type==='preset'?PRESETS.find(p=>p.id===id)?.title:DATA.find(c=>c.id===id)?.name;
+ if(!name)return;
+ presetNoteEditing=key;
+ $('preset-note-title').textContent=name+' · 개인 메모';
+ $('preset-note-value').value=presetNote(key);
+ $('preset-note-status').textContent='원본 프리셋 이름과 계산 설정은 변경되지 않습니다.';
+ $('preset-note-dialog').showModal();$('preset-note-value').focus();
+}
+async function loadPersonalPresetNotes(){
+ try{
+  const data=await desktopAPI('preset-notes');
+  personalPresetNotes=Object.assign(Object.create(null),data.notes||{});
+  presetNotesReady=true;renderPersonalPresetNotes();
+ }catch(e){presetNotesReady=false;toast('개인 메모 불러오기 실패: '+e.message)}
+}
+async function savePersonalPresetNote(remove=false){
+ if(!presetNoteEditing||presetNotesBusy)return;
+ const value=remove?'':$('preset-note-value').value;
+ if([...value].length>1000){$('preset-note-status').textContent='최대 1000자까지 저장할 수 있습니다.';return}
+ presetNotesBusy=true;
+ for(const id of ['preset-note-save','preset-note-delete','preset-note-cancel'])$(id).disabled=true;
+ $('preset-note-status').textContent='저장 중…';
+ try{
+  const data=await desktopAPI('preset-notes',{key:presetNoteEditing,note:value});
+  personalPresetNotes=Object.assign(Object.create(null),data.notes||{});
+  renderPersonalPresetNotes();renderNav();$('preset-note-dialog').close();toast(remove?'개인 메모 삭제 완료':'개인 메모 저장 완료');
+ }catch(e){$('preset-note-status').textContent='저장 실패 · '+e.message}
+ finally{presetNotesBusy=false;for(const id of ['preset-note-save','preset-note-delete','preset-note-cancel'])$(id).disabled=false}
+}
+
 function updatePresetFilter(){
  const query=$('preset-search').value.trim().toLowerCase();
  let count=0;
  for(const group of $('preset-grid').querySelectorAll('.preset-group')){
   const categoryMatches=presetFilter==='all'||group.dataset.kind===presetFilter||!!query;
   let visible=0;
-  for(const card of group.querySelectorAll('.preset-item')){
-   const p=PRESETS.find(x=>x.id===card.dataset.preset);
-   const match=categoryMatches&&(!query||[p.title,p.subtitle,p.desc,p.calc,p.tag].join(' ').toLowerCase().includes(query));
+  for(const card of group.querySelectorAll('.preset-entry')){
+   const p=PRESETS.find(x=>x.id===card.querySelector('.preset-item').dataset.preset);
+   const match=categoryMatches&&(!query||[p.title,p.subtitle,p.desc,p.calc,p.tag,presetNote('preset:'+p.id)].join(' ').toLowerCase().includes(query));
    card.hidden=!match;if(match)visible++;
   }
   group.hidden=!visible;count+=visible;
@@ -551,9 +624,9 @@ function initPresets(){
   const items=PRESETS.filter(p=>presetClass(p)===group.id);
   return `<section class="preset-group" data-kind="${group.id}" aria-label="${group.name} 프리셋">
    <div class="preset-group-heading"><span class="preset-group-name">${group.name}</span><span class="preset-count">${items.length}개</span><span class="preset-group-note">${group.note}</span></div>
-   <div class="preset-group-grid">${items.map(p=>`<button type="button" class="preset-item" data-preset="${p.id}" data-title="${esc(p.title)}" data-help="${esc(p.desc)}" title="${esc(p.title+' — '+p.subtitle)}"><span class="preset-top"><span class="preset-title">${esc(p.title)}</span><span class="preset-pill" data-class="${group.id}" title="${group.id==='recommended'?'추천 · 시작점 제안일 뿐, 계산법 검증이나 논문 재현이 아닙니다.':group.id==='literature'?'문헌 Method · 출처와 전체 SI 검증 범위를 확인하세요.':'프리셋 · 미리 저장된 설정입니다.'}">${group.name==='문헌 Method'?'문헌':group.name}</span></span><span class="preset-sub">${esc(p.subtitle)}</span></button>`).join('')}</div></section>`;
+   <div class="preset-group-grid">${items.map(p=>`<div class="preset-entry"><button type="button" class="preset-item" data-preset="${p.id}" data-title="${esc(p.title)}" data-help="${esc(p.desc)}" title="${esc(p.title+' — '+p.subtitle)}"><span class="preset-top"><span class="preset-title">${esc(p.title)}</span><span class="preset-pill" data-class="${group.id}" title="${group.id==='recommended'?'추천 · 시작점 제안일 뿐, 계산법 검증이나 논문 재현이 아닙니다.':group.id==='literature'?'문헌 Method · 출처와 전체 SI 검증 범위를 확인하세요.':'프리셋 · 미리 저장된 설정입니다.'}">${group.name==='문헌 Method'?'문헌':group.name}</span></span><span class="preset-sub">${esc(p.subtitle)}</span>${presetNoteText('preset:'+p.id)}</button>${presetNoteButton('preset:'+p.id,p.title)}</div>`).join('')}</div></section>`;
  }).join('');
- box.querySelectorAll('.preset-item').forEach(b=>b.addEventListener('click',()=>applyPreset(b.dataset.preset)));
+ box.querySelectorAll('.preset-item').forEach(b=>b.addEventListener('click',()=>applyPreset(b.dataset.preset)));bindPresetNoteButtons(box);
  for(const button of document.querySelectorAll('[data-preset-filter]'))button.onclick=()=>{presetFilter=button.dataset.presetFilter;$('preset-search').value='';updatePresetFilter()};
  $('preset-search').oninput=updatePresetFilter;
  updatePresetFilter();refreshPresetHighlight();
@@ -897,14 +970,14 @@ function renderNav(){
  root.replaceChildren();
  let hit=0;
  for(const g of GROUPS){
-  const items=g.items.filter(c=>!c.hidden&&[c.id,c.name,c.desc].join(' ').toLowerCase().includes(q));
+  const items=g.items.filter(c=>!c.hidden&&[c.id,c.name,c.desc,presetNote('calc:'+c.id)].join(' ').toLowerCase().includes(q));
   if(!items.length)continue;
   hit+=items.length;
   const section=document.createElement('details');
   section.className='nav-category';
   section.dataset.group=g.id;
   section.open=q.length>0||openNavGroups.has(g.id);
-  section.innerHTML=`<summary class="nav-cat-head"><span>${g.id}. ${esc(g.name)}</span><small>${items.length}</small></summary><div class="nav-items">${items.map(c=>`<button type="button" class="nav-item ${c.id===active?'active':''}" data-id="${c.id}" data-title="${esc(c.name)}" data-help="${esc(c.desc)}"><span class="code">${c.id}</span><span class="name">${esc(c.name)}</span><span class="help-icon">?</span></button>`).join('')}</div>`;
+  section.innerHTML=`<summary class="nav-cat-head"><span>${g.id}. ${esc(g.name)}</span><small>${items.length}</small></summary><div class="nav-items">${items.map(c=>`<div class="nav-note-entry"><button type="button" class="nav-item ${c.id===active?'active':''}" data-id="${c.id}" data-title="${esc(c.name)}" data-help="${esc(c.desc)}"><span class="code">${c.id}</span><span class="name">${esc(c.name)}${presetNoteText('calc:'+c.id)}</span><span class="help-icon">?</span></button>${presetNoteButton('calc:'+c.id,c.id+' '+c.name)}</div>`).join('')}</div>`;
   section.addEventListener('toggle',()=>{
    if(val('search').trim())return; // temporary open-on-search never persists
    if(section.open)openNavGroups.add(g.id);else openNavGroups.delete(g.id);
@@ -912,7 +985,7 @@ function renderNav(){
   root.appendChild(section);
  }
  if(!hit)root.innerHTML='<div class="empty-search">검색 결과가 없어요.</div>';
- root.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>selectedCalc(btn.dataset.id)));
+ root.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>selectedCalc(btn.dataset.id)));bindPresetNoteButtons(root);
 }
 $('library-toggle').addEventListener('click',()=>setLibraryOpen(!$('workbench').classList.contains('library-open')));
 setLibraryOpen(false);
@@ -974,6 +1047,7 @@ $('top-workflow').addEventListener('click',()=>{workspaceShow('calculation');doc
 $('tab-inp').addEventListener('click',()=>{view='inp';$('tab-inp').classList.add('active');$('tab-guide').classList.remove('active');$('editor-view').style.display='grid';$('guide-view').style.display='none'});$('tab-guide').addEventListener('click',()=>{view='guide';$('tab-guide').classList.add('active');$('tab-inp').classList.remove('active');$('editor-view').style.display='none';$('guide-view').style.display='grid'});
 document.querySelectorAll(".field-label").forEach(el=>{const child=el.querySelector("[data-help]");if(child&&!el.dataset.help){el.dataset.help=child.dataset.help;el.dataset.title=child.dataset.title||el.textContent.replace("?","").trim()}});
 initPresets();initPickers();initTooltip();renderNav();generate(true);
+$('preset-note-save').onclick=()=>savePersonalPresetNote();$('preset-note-delete').onclick=()=>savePersonalPresetNote(true);$('preset-note-cancel').onclick=()=>$('preset-note-dialog').close();$('preset-note-dialog').addEventListener('cancel',e=>{if(presetNotesBusy)e.preventDefault()});
 </script>
 <div class="picker-popover" id="picker-popover" role="listbox" aria-label="세부 설정 선택"></div>
 <script>
@@ -2068,6 +2142,7 @@ for(const group of GROUPS){
  batchPreset.append(g);
 }
 for(const group of batchPreset.querySelectorAll("optgroup")) $("batch-replace-preset").append(group.cloneNode(true));
+loadPersonalPresetNotes();
 batchPreset.onchange=()=>{
  const m=batchEditing,id=batchPreset.value;
  if(!m||!DATA.some(c=>c.id===id))return;
