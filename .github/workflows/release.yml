@@ -35,6 +35,8 @@ jobs:
         run: node tests/scientific-ui-syntax.cjs
       - name: Verify per-molecule preset and W2 bulk edits
         run: node tests/batch-presets-summary-ui.cjs
+      - name: Verify editable persistent preset notes
+        run: node tests/preset-notes-ui.cjs
   release:
     needs: batch-regression
     runs-on: windows-latest
