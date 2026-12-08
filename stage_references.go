@@ -15,6 +15,14 @@ func referenceFileExtension(ext string) bool {
 	return ext == ".gbw" || ext == ".hess" || ext == ".cube"
 }
 
+// XYZ/INP remain small text inputs; orbital and Hessian files need a larger bound.
+func jobFileSizeLimit(ext string) int {
+	if referenceFileExtension(strings.ToLower(ext)) {
+		return 32 << 20
+	}
+	return 4 << 20
+}
+
 func stageReferences(inp string) ([]string, error) {
 	clean := orcaLineComments.ReplaceAllString(inp, "")
 	if stagedInputRedirect.MatchString(clean) {

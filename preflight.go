@@ -69,7 +69,7 @@ func preflight(req RunRequest) PreflightReport {
   ext:=strings.ToLower(filepath.Ext(f.Name));key:=strings.ToLower(f.Name)
   if !safeName(f.Name)||(ext!=".xyz"&&ext!=".inp"&&!referenceFileExtension(ext)){bad("잘못된 파일 이름: "+f.Name);continue}
   if _,ok:=files[key];ok{bad("중복 파일: "+f.Name)}
-  if len(f.bytes())>4<<20{bad("파일 크기 4MB 초과: "+f.Name)}
+  if len(f.bytes())>jobFileSizeLimit(ext){bad(fmt.Sprintf("파일 크기 %d MiB 초과: %s",jobFileSizeLimit(ext)>>20,f.Name))}
   if f.Data!=nil&&(!referenceFileExtension(ext)||len(f.Data)==0||f.Content!=""){bad("지원하지 않는 바이너리 입력: "+f.Name)}
   if ext==".gbw"&&len(f.Data)==0{bad("GBW는 원본 바이너리로 등록하세요: "+f.Name)}
   if referenceFileExtension(ext)&&len(f.bytes())==0{bad("빈 참조 파일: "+f.Name)}

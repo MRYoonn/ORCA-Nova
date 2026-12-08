@@ -122,6 +122,18 @@ const assert = require('node:assert/strict');
   await page.setViewportSize({width:590,height:800});
   const list=await page.locator('.batch-molecule-list').boundingBox(),editor=await page.locator('.batch-stage-panel').boundingBox();
   assert(editor.y>list.y,'narrow layout should stack the panels');
+  // Import an external orbital seed shared by two independent jobs.
+  const ref={name:'shared.gbw',mimeType:'application/octet-stream',buffer:Buffer.alloc(5*1024*1024,7)};
+  const input=name=>({name:name+'.inp',mimeType:'text/plain',buffer:Buffer.from('! UKS PBE0 def2-SVP Opt MOREAD\n%moinp "shared.gbw"\n* xyzfile 0 3 '+name+'.xyz\n')});
+  await page.locator('#batch-files').setInputFiles([
+   ...['pair','scan'].map(name=>({name:name+'.xyz',mimeType:'text/plain',buffer:Buffer.from(xyz)})),input('pair'),input('scan'),ref
+  ]);
+  await page.waitForFunction(()=>['pair.xyz','scan.xyz'].every(name=>batchMolecules.find(m=>m.name===name)?.request.files.some(f=>f.name==='shared.gbw')));
+  const imported=await page.evaluate(()=>batchMolecules.filter(m=>['pair.xyz','scan.xyz'].includes(m.name)).map(m=>({
+    name:m.name,stage:m.request.stages[0],refs:m.request.files.filter(f=>f.name==='shared.gbw').map(f=>f.data.length)
+  })));
+  assert.equal(imported.length,2);
+  for(const m of imported){assert.equal(m.stage.source,m.name);assert.notEqual(m.stage.input.replace(/\.inp$/i,'.xyz'),m.name);assert.equal(m.refs.length,1);assert(m.refs[0]>5*1024*1024);}
   assert.deepEqual(errors,[]);
   console.log('PASS mixed neutral/radical anion, saved per-stage drafts, selected bulk SMD→CPCM and TightOpt, manual Auto, final preview and warnings');
  } finally {
