@@ -1,9 +1,9 @@
 {
-  "tag": "v1.14.1",
+  "tag": "v1.14.2",
   "prerelease": false,
   "source": "approved-main-merge",
-  "summary": "User-authorized stable patch for persistent editable preset notes. Require preset-note browser regression, backend tests and packaged Windows EXE smoke before publication.",
+  "summary": "Stable patch for PR #63: import explicitly selected external Batch reference files and protect source XYZ in standalone optimizations. Require successful Windows package and smoke checks.",
   "release_type": "stable",
   "stable_release_blocked": false,
-  "previous_stable": "v1.14.0"
+  "previous_stable": "v1.14.1"
 }
