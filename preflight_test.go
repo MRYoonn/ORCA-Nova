@@ -84,3 +84,13 @@ func TestPreflightTDMetaGradient(t *testing.T){
   })
  }
 }
+
+func TestPreflightLargeGBW(t *testing.T) {
+ req:=testReq(0,3)
+ req.Files[1].Content=strings.Replace(req.Files[1].Content,"Opt\n","Opt MOREAD\n%moinp \"seed.gbw\"\n",1)
+ req.Files=append(req.Files,JobFile{Name:"seed.gbw",Data:make([]byte,16582288)})
+ if got:=preflight(req);!got.OK{t.Fatalf("large GBW rejected: %+v",got)}
+ req.Files[2].Data=make([]byte,(32<<20)+1)
+ if preflight(req).OK{t.Fatal("oversize reference accepted")}
+ if jobFileSizeLimit(".xyz")!=4<<20||jobFileSizeLimit(".inp")!=4<<20{t.Fatal("text input size limit changed")}
+}

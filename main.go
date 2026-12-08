@@ -368,7 +368,7 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req RunRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 12<<20)).Decode(&req); err != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&req); err != nil {
 			fail(w, 400, "입력 데이터 해석 실패: "+err.Error())
 			return
 		}
@@ -531,7 +531,7 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var req RunRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 12<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&req); err != nil {
 		fail(w, 400, "입력 데이터를 읽지 못했어요: "+err.Error())
 		return
 	}
@@ -553,7 +553,7 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "파일명이 안전하지 않아요: "+f.Name)
 			return
 		}
-		if seen[strings.ToLower(f.Name)] || len(f.bytes()) > 4<<20 {
+		if seen[strings.ToLower(f.Name)] || len(f.bytes()) > jobFileSizeLimit(ext) {
 			fail(w, 400, "중복 파일 또는 파일 크기 초과: "+f.Name)
 			return
 		}

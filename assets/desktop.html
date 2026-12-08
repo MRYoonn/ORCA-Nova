@@ -1426,8 +1426,8 @@ setInterval(()=>{if(lastDesktopState?.update)desktopUpdateShow(lastDesktopState.
  <div class="batch-controls"><label><input type="checkbox" id="acceptance-parallel"> PAL2 병렬 점검 포함 (MPI 필요)</label><button class="btn small ghost" type="button" id="acceptance-drafts">검증 초안 만들기</button></div>
 </details>
 <div class="batch-drop" id="batch-drop">
- <label class="btn small ghost" for="batch-files">＋ XYZ / INP 불러오기</label>
- <input id="batch-files" type="file" multiple accept=".xyz,.inp" hidden>
+ <label class="btn small ghost" for="batch-files">＋ XYZ / INP / 참조 파일 불러오기</label>
+ <input id="batch-files" type="file" multiple accept=".xyz,.inp,.gbw,.hess,.cube" hidden>
  <span>또는 파일을 여기에 놓으세요</span>
  <span id="batch-draft-state" class="batch-note" role="status"></span>
 </div>
@@ -1999,6 +1999,31 @@ function batchRenderEditor(){
  batchRenderStage();
 }
 const batchReferenceExt=/\.(gbw|hess|cube)$/i;
+const batchReferenceLimit=32*1024*1024;
+function batchReadReference(file){
+ return new Promise((resolve,reject)=>{
+  const reader=new FileReader();reader.onload=()=>resolve({name:file.name,content:'',data:String(reader.result).split(',')[1]});reader.onerror=()=>reject(Error(file.name+'을 읽을 수 없습니다.'));reader.readAsDataURL(file);
+ });
+}
+function batchImportedReferenceNames(inp){
+ const names=[];
+ const clean=inp.replace(/#[^\r\n]*/g,'');
+ for(const match of clean.matchAll(/^[\t ]*(?:%[\t ]*(?:geom|irc)[\t ]+)?(?:%[\t ]*moinp|inhessname|hess_filename)\b[\t ]*(?:"([^"\r\n]+)"|([^\s]+))[\t ]*(?:end[\t ]*)?$/gim)){
+  const name=match[1]||match[2];
+  if(desktopSafe(name)&&batchReferenceExt.test(name))names.push(name.toLowerCase());
+ }
+ return names;
+}
+function batchAttachImportedReferences(m,refs,notes){
+ const wanted=new Set(m.request.files.filter(f=>/\.inp$/i.test(f.name)).flatMap(f=>batchImportedReferenceNames(f.content)));
+ for(const [key,ref] of refs){
+  if(!wanted.has(key))continue;
+  const present=m.request.files.find(f=>f.name.toLowerCase()===key);
+  if(present){if(present.data!==ref.data)notes.push(ref.name+': 기존 참조와 내용이 다릅니다. 자동 덮어쓰지 않았습니다.');continue;}
+  m.request.files.push({...ref});m.custom=true;
+  notes.push(m.original+': '+ref.name+' 참조 등록 완료');
+ }
+}
 function batchRenderReferences(m){
  const list=$('batch-reference-list');list.replaceChildren();
  for(const f of m.request.files.filter(file=>batchReferenceExt.test(file.name))){
@@ -2020,7 +2045,7 @@ $('batch-reference-files').onchange=async e=>{
   const names=new Set(m.request.files.map(f=>f.name.toLowerCase())),attachments=[];
   for(const file of files){
    const key=file.name.toLowerCase();
-   if(!batchReferenceExt.test(key)||!desktopSafe(file.name)||!file.size||file.size>4*1024*1024||names.has(key))throw Error(file.name+' · 파일 이름, 크기 또는 중복 여부를 확인하세요.');
+   if(!batchReferenceExt.test(key)||!desktopSafe(file.name)||!file.size||file.size>batchReferenceLimit||names.has(key))throw Error(file.name+' · 파일 이름, 크기 또는 중복 여부를 확인하세요.');
    names.add(key);
    const data=await new Promise((resolve,reject)=>{
     const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error(file.name+'을 읽을 수 없습니다.'));reader.readAsDataURL(file);
@@ -2212,8 +2237,18 @@ function batchUpdateBudget(){
 async function batchImport(files){
  if(batchImporting||batchRequestBusy)return;if(calc(active).hat){batchMessage('HAT은 두 XYZ가 필요한 전용 Workflow입니다. 일반 실행을 사용하세요.',true);return}batchImporting=true;
  try{
-  const data=[];for(const f of files){if(f.size>4*1024*1024)throw Error(f.name+': 4MB 이하 파일만 등록하세요.');if(!/\.(xyz|inp)$/i.test(f.name))continue;data.push({name:f.name,text:await f.text()});}
-  if(!data.length)throw Error('XYZ 또는 INP 파일을 선택하세요.');
+  const data=[],refs=new Map();
+   for(const f of files){
+    if(batchReferenceExt.test(f.name)){
+     const key=f.name.toLowerCase();
+     if(!desktopSafe(f.name)||!f.size||f.size>batchReferenceLimit||refs.has(key))throw Error(f.name+': 참조 파일 이름, 32 MiB 제한 또는 중복 여부를 확인하세요.');
+     refs.set(key,await batchReadReference(f));continue;
+    }
+    if(!/\.(xyz|inp)$/i.test(f.name))continue;
+    if(f.size>4*1024*1024)throw Error(f.name+': 4 MiB 이하 XYZ/INP만 등록하세요.');
+    data.push({name:f.name,text:await f.text()});
+   }
+  if(!data.length&&!refs.size)throw Error('XYZ, INP 또는 참조 파일을 선택하세요.');
   const notes=[],added=new Set();
   for(const f of data.filter(x=>/\.xyz$/i.test(x.name))){
    if(!parseXYZ(f.text)){notes.push(f.name+': XYZ 형식을 확인하세요.');continue;}
@@ -2246,9 +2281,22 @@ async function batchImport(files){
    if(!added.has(m)&&!confirm(m.original+'의 현재 작업 초안을 가져온 INP로 교체할까요?'))continue;
    m.autoEdited=false;
    m.charge=inputs[0].charge;m.mult=inputs[0].mult;m.preset='Imported INP';m.presetId=null;m.custom=true;
-   m.request={label:filenameStem(m.name)+'_import',files:[{name:m.name,content:m.xyz},...inputs.map(f=>({name:f.name,content:f.content}))],stages:inputs.map(f=>({name:f.name,input:f.name,source:f.source,opt:batchHasOptimization(f.content)}))};batchRememberGenerated(m);
+   // A standalone Opt writes <INP stem>.xyz. Keep the uploaded XYZ immutable.
+    // Do not silently retarget ambiguous multi-stage geometry references.
+    if(inputs.length===1&&batchHasOptimization(inputs[0].content)&&inputs[0].name.replace(/\.inp$/i,'.xyz').toLowerCase()===m.name.toLowerCase()){
+     const f=inputs[0],old=f.name;
+     const used=new Set([...m.request.files,...refs.values()].map(x=>x.name.toLowerCase()));
+     let candidate=filenameStem(old)+'_run.inp',n=2;
+     while(['.inp','.xyz','.gbw','.hess'].some(ext=>used.has(candidate.replace(/\.inp$/i,ext).toLowerCase())))candidate=filenameStem(old)+'_run_'+(n++)+'.inp';
+     inputs[0]={...f,name:candidate};notes.push(old+' → '+candidate+' (원본 XYZ 보호)');
+    }
+    const previousRefs=new Map(m.request.files.filter(f=>batchReferenceExt.test(f.name)).map(f=>[f.name.toLowerCase(),f]));
+    m.request={label:filenameStem(m.name)+'_import',files:[{name:m.name,content:m.xyz},...inputs.map(f=>({name:f.name,content:f.content}))],stages:inputs.map(f=>({name:f.name,input:f.name,source:f.source,opt:batchHasOptimization(f.content)}))};
+    batchAttachImportedReferences(m,previousRefs,notes);batchRememberGenerated(m);
   }
-  batchRenderMolecules();batchSaveDraft();batchMessage(batchMolecules.length+'개 분자 등록 · 모든 INP를 검토한 뒤 전체 Preflight를 실행하세요.'+(notes.length?'\n'+notes.join('\n'):''),notes.length>0);
+  for(const m of batchMolecules)batchAttachImportedReferences(m,refs,notes);
+   for(const [key,ref] of refs)if(!batchMolecules.some(m=>m.request.files.some(f=>f.name.toLowerCase()===key)))notes.push(ref.name+': 일치하는 INP 참조가 없습니다. INP와 함께 등록하거나 개별 Job에서 등록하세요.');
+   batchRenderMolecules();batchSaveDraft();batchMessage(batchMolecules.length+'개 분자 등록 · 모든 INP를 검토한 뒤 전체 Preflight를 실행하세요.'+(notes.length?'\n'+notes.join('\n'):''),notes.length>0);
  }catch(e){batchMessage(e.message,true)}finally{batchImporting=false;batchUpdateSelection();}
 }
 function batchSimpleLines(inp){return [...inp.matchAll(/^[\t ]*![^#\r\n]*/gm)].map(match=>match[0])}
