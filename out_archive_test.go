@@ -245,3 +245,19 @@ func TestOutArchiveRejectsLinks(t *testing.T) {
 		t.Fatal("wrote through redirected folder")
 	}
 }
+
+func TestOutArchiveStandaloneRunnerIsIsolated(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "HAT_run_1")
+	path := fixtureOut(t, folder, "irc.out", "data")
+	app := &App{}
+	run := app.outputs().startRun(folder)
+	run.closedFile(path)
+	if err := run.finish(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(folder) {
+		t.Fatal("standalone runner modified its parent folder", entries, err)
+	}
+}

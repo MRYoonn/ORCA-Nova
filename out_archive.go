@@ -36,7 +36,9 @@ type outCollector struct {
 func (a *App) outputs() *outCollector {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.outbox == nil {
+	// A standalone exported HAT bundle also uses runJob, but has neither
+	// a desktop working root nor a collector inherited from the queue.
+	if a.outbox == nil && a.cfg.WorkRoot != "" {
 		a.outbox = &outCollector{active: make(map[string]int), roots: make(map[string]*outStatus)}
 	}
 	return a.outbox
@@ -84,6 +86,9 @@ type outputRun struct {
 }
 
 func (c *outCollector) startRun(folder string) *outputRun {
+	if c == nil {
+		return nil
+	}
 	folder = filepath.Clean(folder)
 	c.mu.Lock()
 	c.active[folder]++
@@ -92,6 +97,9 @@ func (c *outCollector) startRun(folder string) *outputRun {
 }
 
 func (r *outputRun) closedFile(path string) {
+	if r == nil {
+		return
+	}
 	r.closed[filepath.Base(path)] = true
 	name, err := copyOutput(r.root, path)
 	r.c.record(r.root, name, err, false)
@@ -101,6 +109,9 @@ func (r *outputRun) closedFile(path string) {
 }
 
 func (r *outputRun) finish() error {
+	if r == nil {
+		return nil
+	}
 	files, err := os.ReadDir(r.folder)
 	if err != nil {
 		r.c.record(r.root, "", err, false)
