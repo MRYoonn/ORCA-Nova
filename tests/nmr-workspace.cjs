@@ -2,12 +2,13 @@
 const { chromium } = require('playwright');
 const fs=require('fs'),assert=require('node:assert/strict');
 const read=f=>fs.readFileSync('assets/'+f,'utf8');
-const doc=read('desktop.html').replace('</body>',()=>['<style>',read('nmr.css'),'</style><script>',read('nmr-model.js'),read('nmr-files.js'),read('nmr-ui.js'),'</script></body>'].join('\n'));
+const doc=read('desktop.html').replace('</body>',()=>['<style>',read('nmr.css'),'</style><script>',read('nmr-model.js'),read('nmr-files.js'),read('nmr-ui.js'),'</script><script>',read('out-archive.js'),'</script></body>'].join('\n'));
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,headless:true});
   try{
     const page=await browser.newPage({viewport:{width:1440,height:1080}});
     page.setDefaultTimeout(4500);
+    let opened=0,refreshes=0;
     let data=null,revision='',errors=[],writes=0,failSave=false;
     page.on('pageerror',e=>errors.push(String(e)));
     page.on('dialog',d=>d.accept());
@@ -15,6 +16,17 @@ const doc=read('desktop.html').replace('</body>',()=>['<style>',read('nmr.css'),
       const req=route.request(),url=new URL(req.url());
       if(url.hostname!=='127.0.0.1')return route.abort();
       if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=UTF-8',body:doc});
+      if(url.pathname.startsWith('/api/outputs')) {
+        assert.equal(url.searchParams.get('session'),'test');
+        if(url.pathname!=='/api/outputs'){
+          assert.equal(req.method(),'POST');assert.equal(req.headers()['x-orca-session'],'test');
+          assert.deepEqual(req.postDataJSON(),{});
+        }
+        if(url.pathname==='/api/outputs/open')opened++;
+        if(url.pathname==='/api/outputs/collect')refreshes++;
+        return route.fulfill({json:{path:'C:/Jobs/OUT',scanned:true,scanning:false,copied:refreshes,
+          unchanged:2,lastCopy:'Demo__opt.out'}});
+      }
       if(url.pathname==='/api/nmr') {
         assert.equal(url.searchParams.get('session'),'test');
         if(req.method()==='POST'){
@@ -43,7 +55,15 @@ const doc=read('desktop.html').replace('</body>',()=>['<style>',read('nmr.css'),
     assert.match(await page.textContent('#nm-summary'),/편차|차이가/);
     await act('average','1');await shown('70.00');
     await click('[data-key="peaks.1.off"]');await shown('60.00');
-    await click('#nav-results');await click('#nav-nmr');await shown('60.00');
+    await click('#nav-results');
+    await page.waitForSelector('#out-path:text("C:/Jobs/OUT")');
+    await click('#out-collect');
+    await page.waitForSelector('#out-state:text("복사 1개")');
+    await click('#out-open');
+    await click('#nav-calculation');await click('#out-open-quick');
+    await click('#nav-nmr');await shown('60.00');
+    assert.equal(opened,2);assert.equal(refreshes,1);
+    console.log('PASS OUT archive buttons, status, manual collection and inter-tab state');
     await act('add');await saved();assert.equal(data.records.length,1);
     assert.equal(await page.inputValue('#nm-code'),'Test-010');
     await act('mode','1');await set('project','검증');await set('code','Test-010');await set('mw','200');await set('mass','35');

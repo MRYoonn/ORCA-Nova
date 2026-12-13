@@ -28,13 +28,13 @@ var nmrFiles []byte
 //go:embed assets/nmr-ui.js
 var nmrUI []byte
 
-func nmrDesktop(html []byte) []byte {
+func desktopDocument(html []byte) []byte {
 	start, end, ok := bytes.Cut(html, []byte("</body>"))
 	if !ok {
 		return html
 	}
 	return bytes.Join([][]byte{start, []byte("<style>"), nmrStyles, []byte("</style><script>"),
-		nmrModel, nmrFiles, nmrUI, []byte("</script></body>"), end}, []byte("\n"))
+		nmrModel, nmrFiles, nmrUI, []byte("</script><script>"), outArchiveUI, []byte("</script></body>"), end}, []byte("\n"))
 }
 
 const nmrMaxBytes = 24 << 20
