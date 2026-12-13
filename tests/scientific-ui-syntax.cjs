@@ -117,3 +117,12 @@ assert.throws(()=>multiSpeciesAssociation({...rows,AB:{...rows.AB,analysis:{...r
 assert.throws(()=>multiSpeciesAssociation(rows,'1m',-1,1),/농도/);
 `,multiCtx);
 console.log('PASS multi-species charge/atom balance, stationary point and association standard-state guards');
+
+// The embedded NMR model is always tested. The browser QA job also installs
+// Playwright, so exercise the assembled workspace there without a Go server.
+require('./nmr-model.cjs');
+if (process.env.GITHUB_ACTIONS && process.env.RUNNER_OS === 'Linux') {
+  let browserQA = false;
+  try { require.resolve('playwright'); browserQA = true; } catch {}
+  if (browserQA) require('./nmr-workspace.cjs');
+}

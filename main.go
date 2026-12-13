@@ -95,6 +95,8 @@ type App struct {
 	updates  *updater
 	cfgPath  string
 	cfgWriteMu sync.Mutex
+	nmrMu      sync.Mutex
+	outbox     *outCollector
 	history  *durationHistory
 }
 
@@ -207,6 +209,10 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/outputs", "/api/outputs/open", "/api/outputs/collect":
+		a.outRoute(w, r)
+	case "/api/nmr":
+		a.nmrRoute(w, r)
 	case "/api/preset-notes":
 		a.presetNotesRoute(w, r)
 	case "/api/acceptance/plan":
@@ -228,7 +234,7 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self' 'unsafe-inline' data: https:; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
-		w.Write(b)
+		w.Write(desktopDocument(b))
 	case "/icon.ico":
 		b, _ := assets.ReadFile("assets/ORCA_Nova.ico")
 		w.Header().Set("Content-Type", "image/x-icon")
@@ -356,6 +362,9 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
             a.mu.Unlock()
 			fail(w, 500, err.Error())
 			return
+		}
+		if cfg.WorkRoot != previous.WorkRoot {
+			a.outputs().scan(cfg.WorkRoot, true)
 		}
 		respond(w, 200, map[string]bool{"ok": true})
 	case "/api/hat/export":
@@ -670,7 +679,9 @@ func (a *App) failure(j *Job, msg string, outputPath string) {
 func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job) {
 	verifiedStages := make([]string, 0, len(req.Stages))
 	succeeded := false
+	archive := a.outputs().startRun(j.Folder)
 	defer func() {
+		copyErr := archive.finish()
 		var tripErr error
 		if req.Triplet != nil {
 			tripErr = writeTripletSummary(j.Folder, req)
@@ -685,6 +696,9 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 				j.State = "completed"
 				j.Message = "모든 계산 단계가 정상 종료됐어요. 상태·Frequency·Spin을 별도로 검토하세요."
 				j.Finished = time.Now().Format(time.RFC3339)
+			}
+			if copyErr != nil {
+				j.Message += " (OUT 복사 실패: " + copyErr.Error() + ")"
 			}
 			if acceptanceErr != nil { j.Message += " (ORCA 검증 보고서: "+acceptanceErr.Error()+")" }
 			if tripErr != nil {
@@ -805,6 +819,7 @@ func (a *App) runJob(ctx context.Context, orcaExe string, req RunRequest, j *Job
 		closeProcess()
 		out.Close()
 		if errLog!=nil {errLog.Close()}
+		archive.closedFile(outPath)
 		if ctx.Err() != nil {
 			a.updateJob(j, func(j *Job) {
 				j.State = "interrupted"
@@ -951,6 +966,7 @@ func main() {
 	}
 	defer unlock()
 	a := newApp()
+	a.outputs().scan(a.cfg.WorkRoot, true)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		panic(err)

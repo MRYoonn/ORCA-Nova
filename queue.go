@@ -293,7 +293,7 @@ func (q *JobQueue) dispatchLocked() {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		e.cancel = cancel
-		worker := &App{history: q.app.history, job: e.Job, reviewedEngine: e.Engine}
+		worker := &App{history: q.app.history, job: e.Job, reviewedEngine: e.Engine, outbox: q.app.outputs()}
 		e.worker = worker
 		e.State = "Running"
 		e.Job.State = "running"
