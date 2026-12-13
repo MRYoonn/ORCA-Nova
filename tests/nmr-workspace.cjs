@@ -61,7 +61,10 @@ const doc=read('desktop.html').replace('</body>',()=>['<style>',read('nmr.css'),
     await page.keyboard.press('Control+Enter');await saved();assert.equal(data.records.length,2);
     await act('transfer','1');await act('mode','2');await shown('50.00');
     await act('addCut');await set('cuts-1-mass','10');await set('cuts-1-purity','100');await shown('75.00');await act('add');await saved();
-    await act('edit','0');await set('note','<b>safe</b>');await act('add');await saved();
+    await act('edit','0');
+    const ids=await page.locator('#page-nmr [id]').evaluateAll(els=>els.map(x=>x.id));
+    assert.equal(ids.length,new Set(ids).size,'NMR controls must have unique ids');
+    await set('note','<b>safe</b>');await act('add');await saved();
     assert.equal(data.records.length,3);assert.equal(data.records[0].note,'<b>safe</b>');
     await act('choose','product');await set('cname','Product');await set('cmw','201');await set('ch','4');
     await act('saveChem');await act('applyChem','2');await saved();

@@ -16,7 +16,7 @@
 #page-nmr .nm-toolbar>.nm-tools:first-child button{font-size:13px;padding:10px 18px}
 #page-nmr #nm-save,#page-nmr .nm-options>span,#page-nmr .nm-footer{font-size:12px;color:#a0bad0}
 #page-nmr #nm-save{margin-left:auto}
-#page-nmr #nm-note:not(:empty),#page-nmr .nm-alert:not(:empty):not(td){padding:9px 12px;background:#173339;color:var(--accent2);border-radius:6px;margin:8px 0;overflow-wrap:anywhere}
+#page-nmr #nm-notice:not(:empty),#page-nmr .nm-alert:not(:empty):not(td){padding:9px 12px;background:#173339;color:var(--accent2);border-radius:6px;margin:8px 0;overflow-wrap:anywhere}
 #page-nmr .nm-alert{color:var(--warn)!important}
 #page-nmr .nm-alert:not(:empty):not(td){background:#402e20!important}
 #page-nmr .nm-valid{color:var(--accent2);font-weight:650}

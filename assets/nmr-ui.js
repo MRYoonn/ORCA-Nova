@@ -182,7 +182,7 @@
       <span id="nm-save" role="status"></span>
       <div class="nm-tools">${btn('화합물','choose')+btn('일괄 입력','batch')+btn('가져오기','import')+btn('계산식','guide')}</div></div>
       <input hidden type="file" id="nm-file" accept=".csv,.pld">
-      <div id="nm-note" role="status"></div>
+      <div id="nm-notice" role="status"></div>
       ${edit?'<div class="nm-alert">기존 행 수정 중 · '+esc(db.records[editing].code)+' '+btn('수정 취소','cancel')+'</div>':''}
       ${editor(row())}
       <section class="nm-card nm-records"><div class="nm-line">
@@ -195,7 +195,7 @@
     status();update();table();
   }
   function tell(msg) {
-    const note=$n('#nm-note');if(note)note.textContent=msg;
+    const note=$n('#nm-notice');if(note)note.textContent=msg;
     toast(msg);
   }
   const resetFilter=()=>{sort=0;filter='';query='';offset=-1;};
@@ -211,6 +211,12 @@
       M.requireValue(db.records.length<2500,'실험 기록은 최대 2,500개입니다.');
       db.records.push(s);
       drafts[mode]=M.next(s,db.records,db.keep,db.serial);
+      // Carry the project and identifier only into untouched forms.
+      for(const d of drafts) {
+        if(d.mode!==mode&&JSON.stringify(d)===JSON.stringify(M.fresh(d.mode))){
+          d.project=s.project;d.code=drafts[mode].code;d.scale=s.scale;
+        }
+      }
     }
     resetFilter();render();changed();top();
     tell(s.code+'  ·  '+f(r.yield)+'%  ·  '+(modifying?'수정 완료':'비교표에 추가됨'));
@@ -391,7 +397,7 @@
     if(key==='keep'||key==='serial'){db[key]=t.checked;changed();return;}
     const path=key.split('.'),field=path.pop(),dest=path.length?access(row(),path.join('.')):row();
     dest[field]=field==='off'?!t.checked:t.value;
-    $n('#nm-note').textContent='';
+    $n('#nm-notice').textContent='';
     update();
   });
   root.addEventListener('change',async e=>{
