@@ -95,6 +95,7 @@ type App struct {
 	updates  *updater
 	cfgPath  string
 	cfgWriteMu sync.Mutex
+	nmrMu      sync.Mutex
 	history  *durationHistory
 }
 
@@ -207,6 +208,8 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/nmr":
+		a.nmrRoute(w, r)
 	case "/api/preset-notes":
 		a.presetNotesRoute(w, r)
 	case "/api/acceptance/plan":
@@ -228,7 +231,7 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self' 'unsafe-inline' data: https:; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
-		w.Write(b)
+		w.Write(nmrDesktop(b))
 	case "/icon.ico":
 		b, _ := assets.ReadFile("assets/ORCA_Nova.ico")
 		w.Header().Set("Content-Type", "image/x-icon")

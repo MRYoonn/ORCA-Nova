@@ -1,0 +1,57 @@
+// Pure synthetic fixtures. No local experiments or installed ORCA are needed.
+const assert=require('node:assert/strict');
+const M=require('../assets/nmr-model.js'),F=require('../assets/nmr-files.js');
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9, [a,b].join(' vs '));
+const a=M.fresh();
+a.mass='33.638';a.peaks[0].area='1.2';
+let r=M.calculate(a);
+near(r.yield,60);assert.equal(r.mg,null);
+Object.assign(a,{mw:'200',sample:'40',smMode:'2',sm:{area:'0.25',h:'1',sub:''},side:'0.02'});
+r=M.calculate(a);
+near(r.mg,24);near(r.purity,60);near(r.conversion,75);near(r.selectivity,80);near(r.balance,95);
+Object.assign(a.standard,{area:'9.3',h:'9',sub:'0.3'});
+a.peaks.push({area:'0.81',sub:'0.01',h:'1',off:false});
+a.average=true;
+r=M.calculate(a);near(r.delta,20);near(r.yield,70);assert.equal(r.warnings.length,2);
+a.peaks[1].off=true;near(M.calculate(a).yield,60);
+const bad=(fn)=>{const row=structuredClone(a);fn(row);assert.throws(()=>M.calculate(row));};
+bad(s=>s.standard.h='0');bad(s=>s.peaks[0].h='1.5');bad(s=>s.mass='-1');bad(s=>s.peaks[0].sub='1.3');
+bad(s=>s.sm.area='2');bad(s=>s.scale='0');bad(s=>s.standard.purity='101');bad(s=>s.peaks[0].off=true);
+bad(s=>s.date='2026-02-30');bad(s=>s.threshold='-5');bad(s=>s.scale='1e-900');
+a.smMode='1';a.residual='0.2';assert.equal(M.calculate(a).selectivity,null);
+const b=F.rows('B-01\t35\t2\t2\t200\t100\t1.5\t3\t50\t2\t1',M.fresh(1),true)[0];
+Object.assign(b,{extra:'10',note:'가상 "시료", test',product:'=test'});
+r=M.calculate(b);near(r.mg,30);near(r.n,0.15);near(r.purity,100*20/35);near(r.yield,75);
+near(r.parts[0].mg,5);near(r.parts[1].mg,10);
+const c=M.transfer(b,M.fresh(2));
+near(M.calculate(c).yield,50);
+assert.throws(()=>M.transfer(b,c));assert.throws(()=>M.transfer({...b,project:'another'},c));
+c.cuts.push({name:'F2',mass:'10',purity:'100'});
+near(M.calculate(c).yield,75);
+assert.equal(M.nextCode(b.project,'B-00',[b]),'B-02');
+assert.equal(M.nextCode(b.project,'B-999',[]),'B-1000');
+const next=M.next(b,[b],true,true);
+assert.equal(next.impurities[1].mw,'50');assert.equal(next.impurities[1].area,'');assert.equal(next.extra,'');
+const csv=F.csv([a,b,c]);assert.ok(csv.includes("'=test"));
+const records=F.rows(csv,M.fresh());
+assert.equal(F.csv(records),csv);
+assert.throws(()=>F.rows(csv.replace('불순물 2 MW','unexpected'),a));
+assert.throws(()=>F.rows('A\t10\t2\nB\t10\t-2',a,true),/2행/);
+assert.throws(()=>F.book(new ArrayBuffer(217452)));
+for(let k=1;k<=100;k++) {
+  const s=M.fresh(1);
+  const known=(k+1)/1000, gain=3+k%5;
+  s.mw='160';s.scale='0.4';s.peaks[0].area=String(known*gain*2);
+  let mass=known*160;
+  s.impurities=Array.from({length:k%48+1},(_,j)=>{
+    const h=j%5+1,mw=50+j,n=(j+1)/10000;
+    mass+=n*mw;
+    return {name:'I'+j,area:String(n*gain*h),h:String(h),mw:String(mw),sub:''};
+  });
+  s.mass=String(mass);
+  const result=M.calculate(s);
+  near(result.n,known);near(result.yield,known*250);
+  near(result.mg+result.parts.reduce((n,c)=>n+c.mg,0),mass);
+  near(result.mol+result.parts.reduce((n,c)=>n+c.mol,0),100);
+}
+console.log('PASS NMR quantitation, exclusions, overlap, conversion, CSV/TSV, serial IDs, fractions and 100 mixture fixtures');
