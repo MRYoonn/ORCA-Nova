@@ -1,9 +1,9 @@
 {
-  "tag": "v1.14.2",
+  "tag": "v1.15.0",
   "prerelease": false,
   "source": "approved-main-merge",
-  "summary": "Stable patch for PR #63: import explicitly selected external Batch reference files and protect source XYZ in standalone optimizations. Require successful Windows package and smoke checks.",
+  "summary": "Add the NMR yield workspace and automatic independent OUT copies for single and queued desktop jobs. Preserve standalone HAT export behavior and require Windows package and smoke checks.",
   "release_type": "stable",
   "stable_release_blocked": false,
-  "previous_stable": "v1.14.1"
+  "previous_stable": "v1.14.2"
 }
